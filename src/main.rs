@@ -679,7 +679,13 @@ impl App {
         };
         self.flash = Some(match clipboard::copy(&text) {
             Ok(clipboard::Via::Tool(t)) => (format!("copied {what} ({t})"), false, Instant::now()),
-            Ok(clipboard::Via::Terminal) => (format!("copied {what} (terminal clipboard)"), false, Instant::now()),
+            // OSC 52 can't be confirmed: many terminals (all VTE ones, e.g.
+            // GNOME Terminal, xfce4-terminal) ignore it silently.
+            Ok(clipboard::Via::Terminal) => (
+                format!("sent {what} to the terminal (OSC 52); if paste is empty, install xclip or wl-clipboard"),
+                false,
+                Instant::now(),
+            ),
             Err(e) => (format!("couldn't copy: {e}"), true, Instant::now()),
         });
     }

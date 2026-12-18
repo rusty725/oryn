@@ -528,9 +528,13 @@ panel's border lights up, pick a line with **↑/↓** and press **Enter** or **
 **Y** copies every line. The footer says it was copied and how. Oryn uses a
 clipboard tool when one is installed for the desktop (`wl-copy` on Wayland,
 `xclip` or `xsel` on X11, `pbcopy` on macOS), else it hands the text to the
-terminal (OSC 52), which kitty, foot, WezTerm, Alacritty, Konsole, iTerm2,
-Windows Terminal and most others put on the clipboard, also over SSH. In tmux
-that needs `set -g set-clipboard on`.
+terminal (OSC 52), which kitty, foot, WezTerm, Alacritty, Konsole, iTerm2 and
+Windows Terminal put on the clipboard, also over SSH. Terminals built on VTE
+(GNOME Terminal, xfce4-terminal, Tilix, Terminator) ignore OSC 52 without a
+word, so there install `xclip` (X11) or `wl-clipboard` (Wayland) on the machine
+Oryn runs on. Over SSH from such a terminal, use `ssh -X` with `xclip` on the
+remote side and run Oryn as your own user (`su`/`sudo` drop `DISPLAY`). In
+tmux OSC 52 needs `set -g set-clipboard on`.
 
 The specs panel's **Desktop** line names your desktop environment or
 compositor with its version, e.g. `KDE Plasma 6.2.4 · Wayland` or
