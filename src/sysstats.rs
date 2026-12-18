@@ -485,11 +485,13 @@ impl SysStats {
     }
 }
 
-/// On Linux Oryn reads clock speeds itself (see `core_freqs_mhz`), so
-/// sysinfo only measures usage; elsewhere sysinfo's frequency is used.
+/// On Linux and FreeBSD Oryn reads clock speeds itself (see
+/// `core_freqs_mhz`), so sysinfo only measures usage; elsewhere sysinfo's
+/// frequency is used. (sysinfo reads FreeBSD's dev.cpu.N.freq only once, so
+/// the clock would stay at its start-up value.)
 fn cpu_refresh_kind() -> CpuRefreshKind {
     let k = CpuRefreshKind::nothing().with_cpu_usage();
-    if cfg!(target_os = "linux") { k } else { k.with_frequency() }
+    if cfg!(any(target_os = "linux", target_os = "freebsd")) { k } else { k.with_frequency() }
 }
 
 /// Each core's current clock speed in MHz.
@@ -500,7 +502,11 @@ fn core_freqs_mhz(cpus: &[sysinfo::Cpu]) -> Vec<u64> {
         let root = crate::env_os("SYSFS").unwrap_or_else(|| "/".into());
         linux_core_freqs(std::path::Path::new(&root))
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "freebsd")]
+    {
+        crate::freebsd::core_freqs_mhz(cpus.len())
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
     {
         cpus.iter().map(|c| c.frequency()).filter(|f| *f > 0).collect()
     }

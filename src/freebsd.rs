@@ -77,12 +77,58 @@ pub fn cpu_model() -> Option<String> {
     sysctl_str("hw.model")
 }
 
-/// Highest clock speed cpufreq offers, e.g. 5100 from "5100/4452 3000/2550".
+/// Highest clock speed the CPU reaches. cpufreq's level list has it on AMD
+/// ("5100/4452 3000/2550" -> 5100), but with Intel HWP (hwpstate_intel) the
+/// list holds only the base clock ("2995/-1"), so there the CPU's own
+/// figure (CPUID leaf 0x16, max MHz) is used when it is higher.
 pub fn max_mhz() -> Option<u64> {
-    sysctl_str("dev.cpu.0.freq_levels")?
-        .split_whitespace()
-        .filter_map(|l| l.split('/').next()?.parse::<u64>().ok())
-        .max()
+    let levels = sysctl_str("dev.cpu.0.freq_levels").and_then(|l| levels_max_mhz(&l));
+    match (levels, cpuid_max_mhz()) {
+        (Some(l), Some(c)) => Some(l.max(c)),
+        (l, c) => l.or(c),
+    }
+}
+
+/// The highest MHz in a dev.cpu.N.freq_levels list ("MHz/mW ...").
+fn levels_max_mhz(levels: &str) -> Option<u64> {
+    levels.split_whitespace().filter_map(|l| l.split('/').next()?.parse::<u64>().ok()).max()
+}
+
+/// Max clock from CPUID leaf 0x16 (Intel, Skylake and later); None where
+/// the leaf is missing or reports 0 (AMD, VMs).
+fn cpuid_max_mhz() -> Option<u64> {
+    #[cfg(target_arch = "x86_64")]
+    {
+        use std::arch::x86_64::__cpuid;
+        // CPUID exists on every x86_64 CPU; leaf 0 gives the highest standard
+        // leaf, and 0x16 is only read when it is in range. (__cpuid is a safe
+        // fn in newer Rust, unsafe in older ones: hence the allow.)
+        #[allow(unused_unsafe)]
+        // SAFETY: see above.
+        let max_leaf = unsafe { __cpuid(0) }.eax;
+        if max_leaf < 0x16 {
+            return None;
+        }
+        #[allow(unused_unsafe)]
+        // SAFETY: leaf 0x16 is supported (checked above).
+        let mhz = unsafe { __cpuid(0x16) }.ebx & 0xffff;
+        (mhz > 0).then_some(mhz as u64)
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        None
+    }
+}
+
+/// Each logical CPU's clock right now (dev.cpu.N.freq), read afresh every
+/// time (with hwpstate_intel it changes from read to read as the core boosts
+/// and idles); CPUs without the sysctl are skipped.
+pub fn core_freqs_mhz(ncpu: usize) -> Vec<u64> {
+    (0..ncpu)
+        .filter_map(|i| sysctl_int(&format!("dev.cpu.{i}.freq")))
+        .filter(|f| *f > 0)
+        .map(|f| f as u64)
+        .collect()
 }
 
 /// Physical cores (kern.smp.cores), which sysinfo doesn't know here.
@@ -557,7 +603,7 @@ const NVME_GET_CONTROLLER_DATA: libc::c_ulong = 0x4000_0000 | ((4096 & 0x1fff) <
 /// An NVMe temperature field (kelvin, 0 = not implemented) in °C.
 fn kelvin_at(buf: &[u8], off: usize) -> Option<f32> {
     let k = u16::from_le_bytes([*buf.get(off)?, *buf.get(off + 1)?]);
-    (k > 0).then(|| k as f32 - 273.15).filter(|c| *c > -40.0 && *c < 150.0)
+    (k > 0).then_some(k as f32 - 273.15).filter(|c| *c > -40.0 && *c < 150.0)
 }
 
 struct NvmeCtrl {
@@ -1139,7 +1185,7 @@ pub fn nics() -> Vec<String> {
 fn media_mbps(ifconfig: &str) -> Option<u64> {
     let media = ifconfig.lines().find(|l| l.trim_start().starts_with("media:"))?;
     let inner = media.split_once('(')?.1;
-    let word = inner.split(|c: char| c == ' ' || c == ')').next()?;
+    let word = inner.split([' ', ')']).next()?;
     let digits: String = word.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
     let n: f64 = digits.parse().ok()?;
     let rest = &word[digits.len()..];
@@ -1197,7 +1243,7 @@ impl crate::nvapi::Regs for Bar0 {
             .iter()
             .map(|&o| {
                 let o = o as usize;
-                if o % 4 != 0 || o + 4 > self.len {
+                if !o.is_multiple_of(4) || o + 4 > self.len {
                     return Err(format!("register {o:#x} outside BAR0"));
                 }
                 // SAFETY: an aligned 32-bit read inside the mapped BAR.
@@ -1328,6 +1374,25 @@ fn parse_vgapci(pnp: &str, loc: &str) -> Option<(PciSel, u16)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn freq_levels_max() {
+        assert_eq!(levels_max_mhz("5100/4452 3000/2550"), Some(5100));
+        // Intel HWP lists only the base clock.
+        assert_eq!(levels_max_mhz("2995/-1"), Some(2995));
+        assert_eq!(levels_max_mhz(""), None);
+        assert_eq!(levels_max_mhz("junk"), None);
+    }
+
+    #[test]
+    fn core_freqs_are_live_readings() {
+        // Every CPU here has dev.cpu.N.freq unless running in a VM without
+        // cpufreq; whatever is read must be a plausible clock.
+        let n = std::thread::available_parallelism().map_or(1, |n| n.get());
+        for f in core_freqs_mhz(n) {
+            assert!((100..=10_000).contains(&f), "{f} MHz");
+        }
+    }
 
     #[test]
     fn topology_ccds_and_smt() {
