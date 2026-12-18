@@ -455,8 +455,19 @@ impl App {
 /// The `l` menu: pick snapshot or record, then the record form.
 enum LogUi {
     Menu,
-    Form { field: usize, fields: [String; 3], err: Option<String> },
+    /// Start date, start time, end date, end time (fixed-format boxes) and
+    /// the interval; `slot` is the cursor's digit in a date/time box.
+    Form { field: usize, vals: [String; 5], slot: usize, err: Option<String> },
 }
+
+/// The record form's boxes: label and mask (None = free text).
+const LOG_FIELDS: [(&str, Option<&str>); 5] = [
+    ("Start date", Some(record::DATE_MASK)),
+    ("Start time", Some(record::TIME_MASK)),
+    ("End date", Some(record::DATE_MASK)),
+    ("End time", Some(record::TIME_MASK)),
+    ("Every", None),
+];
 
 impl App {
     fn new(source: Box<dyn Source>, interval: Duration, theme: usize, show: [bool; NP], lay: PanelLayout) -> Self {
@@ -962,13 +973,18 @@ impl App {
                 KeyCode::Char('s' | 'S') => self.snapshot(),
                 KeyCode::Char('r' | 'R') => {
                     let now = chrono::Local::now();
+                    let end = now + chrono::Duration::hours(1);
                     self.log_ui = Some(LogUi::Form {
-                        field: 1,
-                        fields: [
-                            "now".into(),
-                            (now + chrono::Duration::hours(1)).format("%Y-%m-%d %H:%M").to_string(),
+                        // The end time is what you usually change.
+                        field: 3,
+                        vals: [
+                            now.format("%Y-%m-%d").to_string(),
+                            now.format("%H:%M").to_string(),
+                            end.format("%Y-%m-%d").to_string(),
+                            end.format("%H:%M").to_string(),
                             "1s".into(),
                         ],
+                        slot: 0,
                         err: None,
                     });
                 }
@@ -985,24 +1001,46 @@ impl App {
                 KeyCode::Esc | KeyCode::Char('q') => {}
                 _ => self.log_ui = Some(LogUi::Menu),
             },
-            LogUi::Form { mut field, mut fields, err } => {
-                let mut err = err;
+            LogUi::Form { mut field, mut vals, mut slot, mut err } => {
+                let mask = LOG_FIELDS[field].1;
+                let slots = mask.map_or(0, |m| record::digit_slots(m).len());
+                let goto = |f: usize, slot: &mut usize| {
+                    *slot = 0;
+                    f
+                };
                 match key.code {
                     KeyCode::Esc => return,
-                    KeyCode::Tab | KeyCode::Down => field = (field + 1) % 3,
-                    KeyCode::BackTab | KeyCode::Up => field = (field + 2) % 3,
+                    KeyCode::Tab | KeyCode::Down => field = goto((field + 1) % 5, &mut slot),
+                    KeyCode::BackTab | KeyCode::Up => field = goto((field + 4) % 5, &mut slot),
+                    // In a date/time box the arrows move between digits.
+                    KeyCode::Left if mask.is_some() => slot = slot.saturating_sub(1),
+                    KeyCode::Right if mask.is_some() => slot = (slot + 1).min(slots.saturating_sub(1)),
+                    KeyCode::Home => slot = 0,
+                    KeyCode::Backspace if mask.is_some() => slot = slot.saturating_sub(1),
                     KeyCode::Backspace => {
-                        fields[field].pop();
+                        vals[field].pop();
                         err = None;
                     }
-                    KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => fields[field].clear(),
-                    KeyCode::Char(c) if !c.is_control() && fields[field].chars().count() < 40 => {
-                        fields[field].push(c);
+                    KeyCode::Char(c) if mask.is_some() => {
+                        if let Some(m) = mask
+                            && c.is_ascii_digit()
+                        {
+                            slot = record::mask_put(&mut vals[field], m, slot.min(slots - 1), c);
+                            err = None;
+                            // A full box moves on to the next one.
+                            if slot >= slots {
+                                field = goto(field + 1, &mut slot);
+                            }
+                        }
+                    }
+                    KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => vals[field].clear(),
+                    KeyCode::Char(c) if !c.is_control() && vals[field].chars().count() < 12 => {
+                        vals[field].push(c);
                         err = None;
                     }
                     KeyCode::Enter => {
                         let now = chrono::Local::now();
-                        match record::parse_form(&fields[0], &fields[1], &fields[2], now) {
+                        match record::parse_form(&vals[0], &vals[1], &vals[2], &vals[3], &vals[4], now) {
                             Ok((start, end, every)) => match record::Recording::new(start, end, every) {
                                 Ok(r) => {
                                     if let Some(mut old) = self.recording.take() {
@@ -1011,12 +1049,12 @@ impl App {
                                     let when = if start <= now {
                                         "now".to_string()
                                     } else {
-                                        format!("at {}", start.format("%Y-%m-%d %H:%M:%S"))
+                                        format!("at {}", start.format("%Y-%m-%d %H:%M"))
                                     };
                                     self.flash = Some((
                                         format!(
                                             "recording {when} until {} to {}",
-                                            end.format("%Y-%m-%d %H:%M:%S"),
+                                            end.format("%Y-%m-%d %H:%M"),
                                             r.path.display()
                                         ),
                                         false,
@@ -1034,7 +1072,7 @@ impl App {
                     }
                     _ => {}
                 }
-                self.log_ui = Some(LogUi::Form { field, fields, err });
+                self.log_ui = Some(LogUi::Form { field, vals, slot, err });
             }
         }
     }
@@ -2197,24 +2235,57 @@ fn draw_log_menu(f: &mut Frame, app: &App) {
             }
             lines.push(Line::styled(" Esc cancel", dim));
         }
-        Some(LogUi::Form { field, fields, err }) => {
+        Some(LogUi::Form { field, vals, slot, err }) => {
             title = " Record to CSV ";
-            let names = ["Start", "End", "Every"];
-            for (i, name) in names.iter().enumerate() {
+            // Boxes: [2026-12-18] [14:05]; the selected one lit, with the
+            // digit under the cursor reversed.
+            let boxed = |i: usize| -> Vec<Span<'static>> {
                 let sel = i == *field;
-                let v = if sel { format!("{}█", fields[i]) } else { fields[i].clone() };
-                lines.push(Line::from(vec![
-                    Span::styled(format!(" {name:<6}"), if sel { key } else { Style::new().fg(th.fg) }),
-                    Span::styled(v, if sel { Style::new().fg(th.fg).bg(th.sel_bg) } else { Style::new().fg(th.fg) }),
-                ]));
-            }
-            lines.push(Line::styled(" now · YYYY-MM-DD HH:MM · HH:MM · +30m/+2h", dim));
-            lines.push(Line::styled(" Every: 1s, 500ms, 1m (not faster than the refresh)", dim));
+                let frame = Style::new().fg(if sel { th.accent } else { th.border });
+                let txt = if sel { Style::new().fg(th.fg).bg(th.sel_bg).bold() } else { Style::new().fg(th.fg) };
+                let mut v = vec![Span::styled("[", frame)];
+                match LOG_FIELDS[i].1 {
+                    Some(m) if sel => {
+                        let pos = record::digit_slots(m).get(*slot).copied();
+                        for (k, c) in vals[i].chars().enumerate() {
+                            let st = if Some(k) == pos { txt.add_modifier(Modifier::REVERSED) } else { txt };
+                            v.push(Span::styled(c.to_string(), st));
+                        }
+                    }
+                    Some(_) => v.push(Span::styled(vals[i].clone(), txt)),
+                    None => {
+                        v.push(Span::styled(format!("{:<6}", vals[i]), txt));
+                        if sel {
+                            v.push(Span::styled("█", Style::new().fg(th.fg)));
+                        }
+                    }
+                }
+                v.push(Span::styled("]", frame));
+                v
+            };
+            let label = |s: &'static str, on: bool| {
+                Span::styled(format!(" {s:<6}"), if on { key } else { Style::new().fg(th.fg) })
+            };
+            let mut start = vec![label("Start", *field <= 1)];
+            start.extend(boxed(0));
+            start.push(Span::raw(" "));
+            start.extend(boxed(1));
+            let mut end = vec![label("End", (2..=3).contains(field))];
+            end.extend(boxed(2));
+            end.push(Span::raw(" "));
+            end.extend(boxed(3));
+            let mut every = vec![label("Every", *field == 4)];
+            every.extend(boxed(4));
+            lines.push(Line::from(start));
+            lines.push(Line::from(end));
+            lines.push(Line::from(every));
+            lines.push(Line::styled(" date YYYY-MM-DD · time HH:MM (24 h)", dim));
+            lines.push(Line::styled(" a start already past = now · every: 1s, 500ms, 1m", dim));
             lines.push(match err {
                 Some(e) => Line::styled(format!(" {e}"), Style::new().fg(th.crit)),
                 None => Line::styled(" Oryn must keep running while it records", dim),
             });
-            lines.push(Line::styled(" ↑↓/Tab field · Enter start · Esc cancel", dim));
+            lines.push(Line::styled(" ↑↓/Tab box · ←→ digit · Enter start · Esc cancel", dim));
         }
         None => return,
     }
@@ -3113,17 +3184,33 @@ mod render_fuzz {
         a.log_key(key(KeyCode::Char('x')));
         assert!(matches!(a.log_ui, Some(LogUi::Menu)));
         a.log_key(key(KeyCode::Char('r')));
-        let Some(LogUi::Form { field, fields, .. }) = &a.log_ui else { panic!("form") };
-        assert_eq!((*field, fields[0].as_str(), fields[2].as_str()), (1, "now", "1s"));
-        // Clear the end field and type a bad one: Enter shows an error.
+        let Some(LogUi::Form { field, vals, .. }) = &a.log_ui else { panic!("form") };
+        assert_eq!(*field, 3, "starts on the end time");
+        assert_eq!((vals[0].len(), vals[1].len(), vals[4].as_str()), (10, 5, "1s"));
+        // Typing letters into a date/time box does nothing; digits overwrite
+        // and keep the colon, and a full box moves on to Every.
+        a.log_key(key(KeyCode::Char('x')));
+        for c in "0930".chars() {
+            a.log_key(key(KeyCode::Char(c)));
+        }
+        let Some(LogUi::Form { field, vals, .. }) = &a.log_ui else { panic!("form") };
+        assert_eq!((vals[3].as_str(), *field), ("09:30", 4));
+        // Every: an impossible interval gives an error and keeps the form.
         a.log_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
-        for c in "soon".chars() {
+        for c in "10ms".chars() {
             a.log_key(key(KeyCode::Char(c)));
         }
         a.log_key(key(KeyCode::Enter));
-        let Some(LogUi::Form { err, fields, .. }) = &a.log_ui else { panic!("form stays open") };
-        assert!(err.is_some() && fields[1] == "soon");
+        let Some(LogUi::Form { err, .. }) = &a.log_ui else { panic!("form stays open") };
+        assert!(err.is_some());
         assert!(a.recording.is_none());
+        // Up goes back to the end time; ←/→ move between its digits.
+        a.log_key(key(KeyCode::Up));
+        a.log_key(key(KeyCode::Right));
+        a.log_key(key(KeyCode::Right));
+        a.log_key(key(KeyCode::Char('4')));
+        let Some(LogUi::Form { vals, .. }) = &a.log_ui else { panic!("form") };
+        assert_eq!(vals[3], "09:40");
         // Drawn without panicking at a small size, then Esc closes it.
         let mut t = Terminal::new(TestBackend::new(50, 14)).unwrap();
         t.draw(|f| draw(f, &mut a)).unwrap();

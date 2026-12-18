@@ -101,8 +101,9 @@ Log menu.
 writes everything shown (header, every sensor, each visible panel) to
 \fI/tmp/oryn\-<date>\-<time>.log\fR;
 .B r
-records from a start to an end time (\fBnow\fR, \fIYYYY\-MM\-DD HH:MM\fR,
-\fIHH:MM\fR or \fB+2h\fR), one CSV row per sample (every 1 s by default), to
+records from a start to an end date and time (boxes for
+\fIYYYY\-MM\-DD\fR and \fIHH:MM\fR, prefilled with now and an hour later),
+one CSV row per sample (every 1 s by default), to
 \fI/tmp/oryn\-record\-<start>.csv\fR, plus a snapshot at the first row;
 .B x
 stops a recording. Oryn must keep running while it records. Files are

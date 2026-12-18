@@ -175,32 +175,36 @@ fn csv_line(fields: &[String]) -> String {
         .join(",")
 }
 
-/// A start or end time as typed: "now", "YYYY-MM-DD HH:MM[:SS]", "HH:MM"
-/// (today; for an end time, tomorrow when that is already past the start),
-/// or "+2h" / "+30m" / "+90s" / "+1d" from `base` (now for the start, the
-/// start for the end).
-pub fn parse_when(s: &str, base: DateTime<Local>, after: Option<DateTime<Local>>) -> Result<DateTime<Local>, String> {
-    let s = s.trim();
-    if s.eq_ignore_ascii_case("now") || s.is_empty() && after.is_none() {
-        return Ok(base);
+/// A local date and time; Err when it doesn't exist (DST gap).
+fn local(d: NaiveDate, t: NaiveTime) -> Result<DateTime<Local>, String> {
+    let n = NaiveDateTime::new(d, t);
+    Local.from_local_datetime(&n).earliest().ok_or_else(|| format!("{n} doesn't exist here (clock change)"))
+}
+
+/// Fixed-format boxes of the record form: `#` is a digit, anything else
+/// is a separator that stays put while typing.
+pub const DATE_MASK: &str = "####-##-##";
+pub const TIME_MASK: &str = "##:##";
+
+/// Character positions of the digits in `mask`.
+pub fn digit_slots(mask: &str) -> Vec<usize> {
+    mask.chars().enumerate().filter(|(_, c)| *c == '#').map(|(i, _)| i).collect()
+}
+
+/// Type `digit` into slot `slot` of a masked value (the slot-th digit),
+/// keeping the separators. Returns the next slot (== number of slots when
+/// the box is full).
+pub fn mask_put(value: &mut String, mask: &str, slot: usize, digit: char) -> usize {
+    let slots = digit_slots(mask);
+    let Some(&pos) = slots.get(slot) else { return slots.len() };
+    let mut chars: Vec<char> = value.chars().collect();
+    // Repair a value that lost its shape (shouldn't happen): back to the mask.
+    if chars.len() != mask.chars().count() {
+        chars = mask.chars().map(|c| if c == '#' { '0' } else { c }).collect();
     }
-    if let Some(d) = s.strip_prefix('+') {
-        return Ok(base + chrono::Duration::from_std(parse_duration(d)?).map_err(|e| e.to_string())?);
-    }
-    let local = |n: NaiveDateTime| {
-        Local.from_local_datetime(&n).earliest().ok_or_else(|| format!("{n} doesn't exist here (clock change)"))
-    };
-    if let Some((d, t)) = s.split_once(' ') {
-        return local(NaiveDateTime::new(parse_date(d.trim())?, parse_time(t.trim())?));
-    }
-    let t = parse_time(s)?;
-    let mut when = local(NaiveDateTime::new(base.date_naive(), t))?;
-    if let Some(a) = after
-        && when <= a
-    {
-        when = local(NaiveDateTime::new(base.date_naive().succ_opt().ok_or("date out of range")?, t))?;
-    }
-    Ok(when)
+    chars[pos] = digit;
+    *value = chars.into_iter().collect();
+    slot + 1
 }
 
 fn parse_date(s: &str) -> Result<NaiveDate, String> {
@@ -243,23 +247,20 @@ pub fn parse_duration(s: &str) -> Result<Duration, String> {
     Ok(Duration::from_secs(secs))
 }
 
-/// Check a whole form: start, end, interval.
+/// Check the whole form: start date and time, end date and time,
+/// interval. A start that is already past means "now".
 pub fn parse_form(
-    start: &str,
-    end: &str,
+    start_date: &str,
+    start_time: &str,
+    end_date: &str,
+    end_time: &str,
     every: &str,
     now: DateTime<Local>,
 ) -> Result<(DateTime<Local>, DateTime<Local>, Duration), String> {
-    let s = parse_when(start, now, None)?;
-    if end.trim().is_empty() {
-        return Err("enter an end time, e.g. +1h or 18:30".into());
-    }
-    let e = parse_when(end, s, Some(s))?;
+    let s = local(parse_date(start_date)?, parse_time(start_time)?)?.max(now);
+    let e = local(parse_date(end_date)?, parse_time(end_time)?)?;
     if e <= s {
         return Err("the end must be after the start".into());
-    }
-    if e <= now {
-        return Err("the end is already past".into());
     }
     let every = parse_duration(every)?;
     if every < Duration::from_millis(100) {
@@ -272,10 +273,6 @@ pub fn parse_form(
 mod tests {
     use super::*;
 
-    fn at(s: &str) -> DateTime<Local> {
-        parse_when(s, Local::now(), None).unwrap()
-    }
-
     #[test]
     fn durations() {
         assert_eq!(parse_duration("1s").unwrap(), Duration::from_secs(1));
@@ -287,33 +284,45 @@ mod tests {
     }
 
     #[test]
-    fn times() {
-        let now = Local::now();
-        assert_eq!(parse_when("now", now, None).unwrap(), now);
-        assert_eq!(parse_when("+90s", now, None).unwrap(), now + chrono::Duration::seconds(90));
-        let t = at("2027-01-02 03:04");
-        assert_eq!(t.format("%Y-%m-%d %H:%M:%S").to_string(), "2027-01-02 03:04:00");
-        assert_eq!(at("2027-01-02 03:04:05").format("%S").to_string(), "05");
-        // An end time of day before the start means tomorrow.
-        let start = at("2027-01-02 23:00");
-        let end = parse_when("01:00", start, Some(start)).unwrap();
-        assert_eq!(end.format("%Y-%m-%d %H:%M").to_string(), "2027-01-03 01:00");
-        for bad in ["2027-13-01 10:00", "2027-02-30 10:00", "25:00", "10:60", "tomorrow", "1/2/2027 10:00"] {
-            assert!(parse_when(bad, now, None).is_err(), "{bad}");
+    fn masked_boxes_keep_their_separators() {
+        let mut d = "2026-12-18".to_string();
+        let mut slot = 0;
+        for c in "20270102".chars() {
+            slot = mask_put(&mut d, DATE_MASK, slot, c);
         }
+        assert_eq!((d.as_str(), slot), ("2027-01-02", 8));
+        // Past the last slot nothing changes.
+        assert_eq!(mask_put(&mut d, DATE_MASK, 8, '9'), 8);
+        assert_eq!(d, "2027-01-02");
+        let mut t = "14:05".to_string();
+        assert_eq!(mask_put(&mut t, TIME_MASK, 2, '3'), 3);
+        assert_eq!(t, "14:35");
+        assert_eq!(digit_slots(TIME_MASK), [0, 1, 3, 4]);
     }
 
     #[test]
     fn form_checks() {
         let now = Local::now();
-        let (s, e, every) = parse_form("now", "+1h", "1s", now).unwrap();
-        assert_eq!((s, e - s, every), (now, chrono::Duration::hours(1), Duration::from_secs(1)));
-        assert!(parse_form("now", "", "1s", now).is_err());
-        assert!(parse_form("+1h", "+0s", "1s", now).is_err(), "end not after start");
-        assert!(parse_form("now", "+1h", "10ms", now).is_err(), "too fast");
-        let past = (now - chrono::Duration::hours(3)).format("%Y-%m-%d %H:%M").to_string();
-        let past_end = (now - chrono::Duration::hours(2)).format("%Y-%m-%d %H:%M").to_string();
-        assert!(parse_form(&past, &past_end, "1s", now).is_err(), "already over");
+        let fmt = |t: DateTime<Local>| (t.format("%Y-%m-%d").to_string(), t.format("%H:%M").to_string());
+        let (sd, st) = fmt(now);
+        let (ed, et) = fmt(now + chrono::Duration::hours(1));
+        let (s, e, every) = parse_form(&sd, &st, &ed, &et, "1s", now).unwrap();
+        // A start in the current minute (already begun) means now.
+        assert_eq!(s, now);
+        assert_eq!(e.format("%H:%M").to_string(), et);
+        assert_eq!(every, Duration::from_secs(1));
+        // Later start is kept.
+        let (ld, lt) = fmt(now + chrono::Duration::hours(2));
+        let (l2d, l2t) = fmt(now + chrono::Duration::hours(3));
+        let (s, _, _) = parse_form(&ld, &lt, &l2d, &l2t, "1m", now).unwrap();
+        assert_eq!(s.format("%H:%M").to_string(), lt);
+        assert!(parse_form(&ld, &lt, &ed, &et, "1s", now).is_err(), "end before start");
+        assert!(parse_form(&sd, &st, &ed, &et, "10ms", now).is_err(), "too fast");
+        let (pd, pt) = fmt(now - chrono::Duration::hours(2));
+        assert!(parse_form(&pd, &pt, &pd, &pt, "1s", now).is_err(), "already over");
+        for (d, t) in [("2027-13-01", "10:00"), ("2027-02-30", "10:00"), ("2027-01-01", "25:00"), ("2027-01-01", "10:60")] {
+            assert!(parse_form(d, t, "2099-01-01", "00:00", "1s", now).is_err(), "{d} {t}");
+        }
     }
 
     #[test]

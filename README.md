@@ -471,14 +471,19 @@ lines can contain private details.
 
 ### Recording
 
-**r** opens a form with three fields (↑/↓ or Tab to move, Enter to start, Esc
-to cancel):
+**r** opens a form with fixed boxes, prefilled with now and an hour from now:
 
-| Field | Accepts | Default |
-|-------|---------|---------|
-| Start | `now`, `2026-12-19 08:00`, `08:00` (today), `+30m` | now |
-| End   | the same, counted from the start (`+2h`); a time of day before the start means the next day | an hour from now |
-| Every | `1s`, `500ms`, `5m`, `1h` | 1 s |
+```
+ Start [2026-12-18] [14:05]
+ End   [2026-12-18] [15:05]
+ Every [1s    ]
+```
+
+The date (`YYYY-MM-DD`) and time (`HH:MM`, 24 h) boxes keep their dashes and
+colon: type digits over the ones shown, ←/→ move between digits, and a full
+box moves on to the next. ↑/↓ or Tab change box, Enter starts, Esc cancels.
+A start that is already past means now. **Every** takes `1s`, `500ms`, `5m`
+or `1h`.
 
 Between start and end Oryn writes one CSV row per sample to
 `/tmp/oryn-record-<start>.csv`: the time, CPU usage, average and fastest core
