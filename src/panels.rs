@@ -1031,7 +1031,7 @@ pub fn draw_specs(
 ) {
     let mut title = vec![Span::raw("specs")];
     if sel.is_some() {
-        title.push(Span::styled(" · enter/y copy · Y all ", Style::new().fg(th.dim)));
+        title.push(Span::styled(" · double-click/enter/y copy · Y all ", Style::new().fg(th.dim)));
     }
     let mut b = block(th, key, title);
     if sel.is_some() {

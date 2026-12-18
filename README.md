@@ -385,8 +385,8 @@ reference.
 | q, Esc     | quit                        |
 
 The mouse works too: the wheel scrolls and a click selects, in both the sensor
-table and the process list; elsewhere it scrolls the panels. A click on a line
-of the specs panel copies it (see [Copying specs](#copying-specs)). Hold Shift
+table and the process list; elsewhere it scrolls the panels. A double click on
+a line of the specs panel copies it (see [Copying specs](#copying-specs)). Hold Shift
 to select text with the mouse.
 
 Colors: green < warn ≤ yellow < crit ≤ red. Warn is 80% of the sensor's
@@ -525,7 +525,7 @@ it comes from the CPU itself (CPUID), as FreeBSD lists only the base clock.
 
 ### Copying specs
 
-Click a line of the specs panel to copy it, as `CPU: Intel(R) Core(TM) Ultra 7
+Double-click a line of the specs panel to copy it (a single click selects it), as `CPU: Intel(R) Core(TM) Ultra 7
 270K Plus · 24 cores …`. From the keyboard, press **Tab** until the specs
 panel's border lights up, pick a line with **↑/↓** and press **Enter** or **y**;
 **Y** copies every line. The footer says it was copied and how. Oryn uses a

@@ -417,6 +417,9 @@ struct App {
     focus_specs: bool,
     /// The selected specs line.
     spec_sel: usize,
+    /// Last click on a specs line (row, when): a second one on the same
+    /// line soon after is a double click, which copies it.
+    spec_click: Option<(usize, Instant)>,
     /// Panels that are switched on but scrolled out of the last frame because
     /// the terminal is too short for all of them.
     offscreen: std::cell::RefCell<Offscreen>,
@@ -460,6 +463,7 @@ impl App {
             focus_proc: false,
             focus_specs: false,
             spec_sel: 0,
+            spec_click: None,
             offscreen: Default::default(),
             scroll: 0,
             table_rect: Rect::default(),
@@ -851,8 +855,9 @@ impl App {
                 }
             }
             MouseEventKind::Down(MouseButton::Left) => {
-                // A click on a specs line selects and copies it; a click
-                // anywhere else takes the keys away from the specs panel.
+                // A click on a specs line selects it and a double click
+                // copies it; a click anywhere else takes the keys away from
+                // the specs panel.
                 self.focus_specs = in_specs;
                 if in_specs {
                     let n = self.specs.as_ref().map_or(0, |(s, _)| s.lines.len());
@@ -860,7 +865,15 @@ impl App {
                     let row = m.row.saturating_sub(self.specs_rect.y + 1) as usize;
                     if m.row > self.specs_rect.y && row < n {
                         self.spec_sel = row;
-                        self.copy_spec(false);
+                        let double = self
+                            .spec_click
+                            .is_some_and(|(r, at)| r == row && at.elapsed() <= DOUBLE_CLICK);
+                        if double {
+                            self.copy_spec(false);
+                            self.spec_click = None;
+                        } else {
+                            self.spec_click = Some((row, Instant::now()));
+                        }
                     }
                 } else if in_proc {
                     self.focus_proc = true;
@@ -1104,7 +1117,7 @@ fn main() -> io::Result<()> {
                    +/- rate  s sort sensors  p sort processes  n next network  r reset\n\
                    l write everything shown to a log in /tmp  q quit\n\
                    tab sensors/processes/specs · in specs: enter/y copy line, Y copy all\n\
-                   (a click on a specs line copies it)"
+                   (a double click on a specs line copies it)"
         );
         return Ok(());
     }
@@ -2009,6 +2022,9 @@ fn draw(f: &mut Frame, app: &mut App) {
 }
 
 /// How long a footer message stays up.
+/// Two clicks on the same specs line within this are a double click.
+const DOUBLE_CLICK: Duration = Duration::from_millis(500);
+
 const FLASH_FOR: Duration = Duration::from_secs(6);
 
 /// The key-hint bar at the bottom.
@@ -2866,6 +2882,42 @@ mod render_fuzz {
         t.draw(|f| draw(f, &mut a)).unwrap();
         let text: String = t.backend().buffer().content().iter().map(|c| c.symbol()).collect();
         assert!(text.contains("▼Mem") && text.contains("sort: mem ▼"), "header arrow");
+    }
+
+    #[test]
+    fn specs_single_click_selects_double_click_copies() {
+        let mut a = app();
+        a.specs = Some((
+            specs::Specs {
+                lines: ["OS", "CPU", "RAM"]
+                    .iter()
+                    .map(|l| specs::Line { label: l, kind: "", value: format!("{l} value") })
+                    .collect(),
+            },
+            0,
+        ));
+        a.specs_rect = Rect { x: 0, y: 10, width: 40, height: 5 };
+        let click = |a: &mut App, row: u16| {
+            a.mouse(crossterm::event::MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: 5,
+                row,
+                modifiers: KeyModifiers::NONE,
+            });
+        };
+        // Row 12 = second line (border at 10).
+        click(&mut a, 12);
+        assert!(a.specs_focused() && a.spec_sel == 1 && a.flash.is_none(), "single click only selects");
+        // A click on another line doesn't count as a double click.
+        click(&mut a, 13);
+        assert!(a.spec_sel == 2 && a.flash.is_none());
+        click(&mut a, 13);
+        assert!(a.flash.as_ref().is_some_and(|f| f.0.contains("RAM")), "double click copies");
+        // A slow second click is a new first click.
+        a.flash = None;
+        a.spec_click = Some((1, Instant::now() - DOUBLE_CLICK * 2));
+        click(&mut a, 12);
+        assert!(a.flash.is_none());
     }
 
     #[test]
