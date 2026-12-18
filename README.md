@@ -409,10 +409,13 @@ filtering):
 | t               | terminate the selected process (SIGTERM) after a y/n check |
 | k               | kill it (SIGKILL) after a y/n check |
 | n               | set its nice value (-20 to 19). Type the number or use ↑/↓, then Enter |
-| p               | cycle sort: cpu, mem, pid, name |
+| p               | cycle sort: cpu, mem, pid, program, command, user, nice |
+| click a column  | sort by Pid, Program, Command, Ni, User, Mem or Cpu%; click it again to reverse (▲ low→high / A→Z, ▼ high→low / Z→A) |
 | Esc             | clear the filter (quits when there's none) |
 
-The selection stays on the same process when the list re-sorts. The **Ni**
+CPU and memory start with the biggest, the other columns A→Z or low→high;
+the sort column is underlined with its direction in the header and in the
+title. The selection stays on the same process when the list re-sorts. The **Ni**
 column shows each process's nice value. Results and errors (such as
 *permission denied*) appear on the panel for a few seconds. Stopping other
 users' processes and lowering nice below its current value need root, so run

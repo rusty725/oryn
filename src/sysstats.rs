@@ -78,30 +78,51 @@ pub struct ProcInfo {
     pub start: u64,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+/// The process list's sort column; the order matches the table's columns.
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub enum ProcSort {
-    Cpu,
-    Mem,
     Pid,
     Name,
+    Cmd,
+    Nice,
+    User,
+    Mem,
+    Cpu,
 }
 
 impl ProcSort {
+    /// Every column, left to right (also the order clicks map to).
+    pub const COLUMNS: [ProcSort; 7] =
+        [ProcSort::Pid, ProcSort::Name, ProcSort::Cmd, ProcSort::Nice, ProcSort::User, ProcSort::Mem, ProcSort::Cpu];
+
+    /// `p` cycles: the busiest first, then the rest.
     pub fn next(self) -> Self {
         match self {
             ProcSort::Cpu => ProcSort::Mem,
             ProcSort::Mem => ProcSort::Pid,
             ProcSort::Pid => ProcSort::Name,
-            ProcSort::Name => ProcSort::Cpu,
+            ProcSort::Name => ProcSort::Cmd,
+            ProcSort::Cmd => ProcSort::User,
+            ProcSort::User => ProcSort::Nice,
+            ProcSort::Nice => ProcSort::Cpu,
         }
     }
+
     pub fn label(self) -> &'static str {
         match self {
             ProcSort::Cpu => "cpu",
             ProcSort::Mem => "mem",
             ProcSort::Pid => "pid",
-            ProcSort::Name => "name",
+            ProcSort::Name => "program",
+            ProcSort::Cmd => "command",
+            ProcSort::User => "user",
+            ProcSort::Nice => "nice",
         }
+    }
+
+    /// Usage columns start with the biggest; the rest A→Z / low→high.
+    pub fn default_desc(self) -> bool {
+        matches!(self, ProcSort::Cpu | ProcSort::Mem)
     }
 }
 
@@ -148,6 +169,8 @@ pub struct SysStats {
     pub procs: Vec<ProcInfo>,
     pub proc_count: usize,
     pub proc_sort: ProcSort,
+    /// Biggest / Z first (the default for CPU and memory).
+    pub proc_desc: bool,
     demo_tick: u64,
 }
 
@@ -200,6 +223,7 @@ impl SysStats {
             procs: Vec::new(),
             proc_count: 0,
             proc_sort: ProcSort::Cpu,
+            proc_desc: true,
             demo_tick: 0,
         };
         s.refresh(Want { cpu: true, mem: true, disks: true, net: true, procs: false });
@@ -410,7 +434,7 @@ impl SysStats {
             start: crate::procctl::lookup(pid).map_or(0, |(_, start)| start),
         });
         self.proc_count += 1;
-        sort_procs(&mut self.procs, self.proc_sort);
+        sort_procs(&mut self.procs, self.proc_sort, self.proc_desc);
     }
 
     fn read_procs(&mut self) {
@@ -446,6 +470,11 @@ impl SysStats {
                         names
                             .entry(key.clone())
                             .or_insert_with(|| {
+                                // FreeBSD also has "toor" with UID 0, and the
+                                // user list may name it first: UID 0 is root.
+                                if key == "0" {
+                                    return "root".to_string();
+                                }
                                 users.get_user_by_id(uid).map(|u| u.name().to_string()).unwrap_or(key)
                             })
                             .clone()
@@ -470,12 +499,31 @@ impl SysStats {
             })
             .collect();
         self.proc_count = list.len();
-        sort_procs(&mut list, self.proc_sort);
+        sort_procs(&mut list, self.proc_sort, self.proc_desc);
         self.procs = list;
     }
 
+    /// Sort by `col`: the same column again flips the direction, a new
+    /// one starts in its natural direction.
+    pub fn sort_by_column(&mut self, col: ProcSort) {
+        if self.proc_sort == col {
+            self.proc_desc = !self.proc_desc;
+        } else {
+            self.proc_sort = col;
+            self.proc_desc = col.default_desc();
+        }
+        self.resort_procs();
+    }
+
+    /// `p`: the next column, in its natural direction.
+    pub fn next_proc_sort(&mut self) {
+        self.proc_sort = self.proc_sort.next();
+        self.proc_desc = self.proc_sort.default_desc();
+        self.resort_procs();
+    }
+
     pub fn resort_procs(&mut self) {
-        sort_procs(&mut self.procs, self.proc_sort);
+        sort_procs(&mut self.procs, self.proc_sort, self.proc_desc);
     }
 
     pub fn next_net(&mut self) {
@@ -575,13 +623,26 @@ pub fn libc_buffers() -> impl Drop {
     }
 }
 
-fn sort_procs(list: &mut [ProcInfo], by: ProcSort) {
-    match by {
-        ProcSort::Cpu => list.sort_by(|a, b| b.cpu.total_cmp(&a.cpu).then(b.mem.cmp(&a.mem))),
-        ProcSort::Mem => list.sort_by_key(|p| std::cmp::Reverse(p.mem)),
-        ProcSort::Pid => list.sort_by_key(|p| p.pid),
-        ProcSort::Name => list.sort_by_key(|a| a.name.to_lowercase()),
-    }
+/// Sort ascending by `by`, ties by PID, then reverse for `desc` (CPU ties go
+/// by memory, so idle processes still have a useful order).
+fn sort_procs(list: &mut [ProcInfo], by: ProcSort, desc: bool) {
+    use std::cmp::Ordering;
+    let key: fn(&ProcInfo, &ProcInfo) -> Ordering = match by {
+        ProcSort::Pid => |a, b| a.pid.cmp(&b.pid),
+        ProcSort::Name => |a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+        ProcSort::Cmd => |a, b| a.cmd.to_lowercase().cmp(&b.cmd.to_lowercase()),
+        // Unknown nice values go last.
+        ProcSort::Nice => |a, b| a.nice.unwrap_or(i32::MAX).cmp(&b.nice.unwrap_or(i32::MAX)),
+        ProcSort::User => |a, b| a.user.to_lowercase().cmp(&b.user.to_lowercase()),
+        ProcSort::Mem => |a, b| a.mem.cmp(&b.mem),
+        ProcSort::Cpu => |a, b| a.cpu.total_cmp(&b.cpu).then(a.mem.cmp(&b.mem)),
+    };
+    list.sort_by(|a, b| {
+        let o = key(a, b);
+        let o = if desc { o.reverse() } else { o };
+        // Ties: lowest PID first either way, so the order doesn't jump.
+        o.then(a.pid.cmp(&b.pid))
+    });
 }
 
 /// sysinfo starts the byte counters of a disk or interface it hasn't read
@@ -653,6 +714,59 @@ pub fn human_bits(bytes_per_s: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn p(pid: u32, name: &str, cmd: &str, user: &str, nice: Option<i32>, mem: u64, cpu: f32) -> ProcInfo {
+        ProcInfo { pid, name: name.into(), cmd: cmd.into(), user: user.into(), mem, cpu, nice, start: 0 }
+    }
+
+    #[test]
+    fn proc_sort_every_column_both_ways() {
+        let base = vec![
+            p(30, "beta", "/usr/bin/beta -x", "root", Some(0), 300, 1.0),
+            p(10, "Alpha", "zsh", "www", Some(10), 100, 5.0),
+            p(20, "gamma", "/sbin/gamma", "alice", None, 200, 1.0),
+        ];
+        let order = |by: ProcSort, desc: bool| {
+            let mut l = base.clone();
+            sort_procs(&mut l, by, desc);
+            l.iter().map(|p| p.pid).collect::<Vec<_>>()
+        };
+        assert_eq!(order(ProcSort::Pid, false), [10, 20, 30]);
+        assert_eq!(order(ProcSort::Pid, true), [30, 20, 10]);
+        assert_eq!(order(ProcSort::Name, false), [10, 30, 20]); // case-insensitive
+        assert_eq!(order(ProcSort::Cmd, false), [20, 30, 10]);
+        assert_eq!(order(ProcSort::User, false), [20, 30, 10]);
+        assert_eq!(order(ProcSort::Nice, false), [30, 10, 20]); // unknown last
+        assert_eq!(order(ProcSort::Mem, true), [30, 20, 10]);
+        // CPU ties go by memory.
+        assert_eq!(order(ProcSort::Cpu, true), [10, 30, 20]);
+        assert_eq!(order(ProcSort::Cpu, false), [20, 30, 10]);
+    }
+
+    #[test]
+    fn clicking_the_same_column_flips_direction() {
+        let mut s = SysStats::new();
+        assert!(s.proc_sort == ProcSort::Cpu && s.proc_desc);
+        s.sort_by_column(ProcSort::Cpu);
+        assert!(!s.proc_desc);
+        s.sort_by_column(ProcSort::User);
+        assert!(s.proc_sort == ProcSort::User && !s.proc_desc);
+        s.sort_by_column(ProcSort::Mem);
+        assert!(s.proc_sort == ProcSort::Mem && s.proc_desc);
+        s.next_proc_sort();
+        assert!(s.proc_sort == ProcSort::Pid && !s.proc_desc);
+        // p visits every column and comes back.
+        let mut seen = vec![s.proc_sort];
+        for _ in 0..6 {
+            s.next_proc_sort();
+            seen.push(s.proc_sort);
+        }
+        s.next_proc_sort();
+        assert_eq!(s.proc_sort, ProcSort::Pid);
+        for c in ProcSort::COLUMNS {
+            assert!(seen.contains(&c), "{c:?}");
+        }
+    }
 
     #[test]
     fn human_sizes() {

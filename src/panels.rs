@@ -465,6 +465,21 @@ pub struct ProcView {
     pub page: usize,
     /// Screen row of the first process, from the last draw (for clicks).
     pub first_row_y: u16,
+    /// Screen row of the column headers and each column's x range
+    /// (start, end exclusive), from the last draw: a click there sorts.
+    pub header_y: u16,
+    pub col_x: Vec<(u16, u16)>,
+}
+
+impl ProcView {
+    /// The sort column under a click at (x, y), if it hit a header.
+    pub fn header_at(&self, x: u16, y: u16) -> Option<crate::sysstats::ProcSort> {
+        if y != self.header_y || self.col_x.is_empty() {
+            return None;
+        }
+        let i = self.col_x.iter().position(|&(a, b)| x >= a && x < b)?;
+        crate::sysstats::ProcSort::COLUMNS.get(i).copied()
+    }
 }
 
 impl ProcView {
@@ -518,7 +533,10 @@ pub fn draw_procs(f: &mut Frame, area: Rect, s: &SysStats, th: &Theme, key: usiz
     let vis = pv.visible(&s.procs);
     let mut title = vec![
         Span::raw("proc "),
-        Span::styled(format!("· sort: {} (p) ", s.proc_sort.label()), Style::new().fg(th.fg)),
+        Span::styled(
+            format!("· sort: {} {} (p, click a column) ", s.proc_sort.label(), if s.proc_desc { "▼" } else { "▲" }),
+            Style::new().fg(th.fg),
+        ),
     ];
     if !pv.filter.is_empty() || pv.prompt == Some(Prompt::Filter) {
         title.push(Span::styled("· filter: ", Style::new().fg(th.dim)));
@@ -623,22 +641,48 @@ pub fn draw_procs(f: &mut Frame, area: Rect, s: &SysStats, th: &Theme, key: usiz
             }
         })
         .collect();
-    let header = Row::new(vec!["    Pid", "Program", "Command", " Ni", "User", "     Mem", "  Cpu%"])
-        .style(Style::new().fg(th.accent).add_modifier(Modifier::BOLD));
-    let table = Table::new(
-        rows,
-        [
-            Constraint::Length(7),
-            Constraint::Length(15),
-            Constraint::Fill(1),
-            Constraint::Length(3),
-            Constraint::Length(10),
-            Constraint::Length(8),
-            Constraint::Length(6),
-        ],
-    )
-    .header(header)
-    .block(b);
+    // Headers, the sort column marked with its direction; right-aligned
+    // columns get the arrow on the left so the text stays aligned.
+    let arrow = if s.proc_desc { "▼" } else { "▲" };
+    let names: [(&str, bool); 7] = [
+        ("Pid", true),
+        ("Program", false),
+        ("Command", false),
+        ("Ni", true),
+        ("User", false),
+        ("Mem", true),
+        ("Cpu%", true),
+    ];
+    let widths = [
+        Constraint::Length(7),
+        Constraint::Length(15),
+        Constraint::Fill(1),
+        Constraint::Length(3),
+        Constraint::Length(10),
+        Constraint::Length(8),
+        Constraint::Length(6),
+    ];
+    let header = Row::new(names.iter().zip(crate::sysstats::ProcSort::COLUMNS).zip(widths).map(
+        |(((name, right), col), w)| {
+            let w = match w {
+                Constraint::Length(n) => n as usize,
+                _ => 0,
+            };
+            let text = if col == s.proc_sort {
+                if *right { format!("{arrow}{name}") } else { format!("{name}{arrow}") }
+            } else {
+                name.to_string()
+            };
+            let text = if *right { format!("{text:>w$}") } else { text };
+            let st = Style::new().fg(th.accent).add_modifier(Modifier::BOLD);
+            Cell::from(text).style(if col == s.proc_sort { st.add_modifier(Modifier::UNDERLINED) } else { st })
+        },
+    ));
+    // Where each column lands, for clicks on the headers (the table lays
+    // them out the same way: one space between columns).
+    pv.header_y = inner.y;
+    pv.col_x = Layout::horizontal(widths).spacing(1).split(inner).iter().map(|r| (r.x, r.x + r.width)).collect();
+    let table = Table::new(rows, widths).header(header).block(b);
     f.render_widget(table, area);
 
     if vis.is_empty() && rows_fit > 0 {

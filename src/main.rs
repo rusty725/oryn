@@ -864,6 +864,11 @@ impl App {
                     }
                 } else if in_proc {
                     self.focus_proc = true;
+                    // A click on a column header sorts by it (again: reversed).
+                    if let Some(col) = self.pv.header_at(m.column, m.row) {
+                        self.stats.sort_by_column(col);
+                        return;
+                    }
                     let vis = self.pv.visible(&self.stats.procs);
                     if let Some(row) = row_at(m.row, self.pv.first_row_y, self.pv.page, self.pv.offset, vis.len()) {
                         self.pv.select(&self.stats.procs, &vis, row as isize);
@@ -1472,8 +1477,7 @@ fn run(terminal: &mut DefaultTerminal, app: &mut App) -> io::Result<()> {
                     KeyCode::Char(c @ '1'..='9') => app.toggle(c as usize - '1' as usize),
                     KeyCode::Char('v') => app.view = Some(ListState::default().with_selected(Some(0))),
                     KeyCode::Char('p') => {
-                        app.stats.proc_sort = app.stats.proc_sort.next();
-                        app.stats.resort_procs();
+                        app.stats.next_proc_sort();
                     }
                     KeyCode::Char('n') => app.stats.next_net(),
                     // Quick cycle without the picker; the choice is saved.
@@ -2832,6 +2836,36 @@ mod render_fuzz {
         assert!(a.proc_focused());
         a.cycle_focus(false);
         assert!(!a.proc_focused() && !a.specs_focused());
+    }
+
+    #[test]
+    fn click_on_process_header_sorts() {
+        let mut a = app();
+        let mut t = Terminal::new(TestBackend::new(160, 60)).unwrap();
+        t.draw(|f| draw(f, &mut a)).unwrap();
+        assert!(a.proc_rect.height > 0, "process panel drawn");
+        let click = |a: &mut App, col: usize| {
+            let (x0, x1) = a.pv.col_x[col];
+            let y = a.pv.header_y;
+            a.mouse(crossterm::event::MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: (x0 + x1) / 2,
+                row: y,
+                modifiers: KeyModifiers::NONE,
+            });
+        };
+        // User (column 4): A→Z, then Z→A on a second click.
+        click(&mut a, 4);
+        assert!(a.stats.proc_sort == sysstats::ProcSort::User && !a.stats.proc_desc);
+        click(&mut a, 4);
+        assert!(a.stats.proc_sort == sysstats::ProcSort::User && a.stats.proc_desc);
+        // Mem starts biggest first.
+        click(&mut a, 5);
+        assert!(a.stats.proc_sort == sysstats::ProcSort::Mem && a.stats.proc_desc);
+        // The header shows the direction.
+        t.draw(|f| draw(f, &mut a)).unwrap();
+        let text: String = t.backend().buffer().content().iter().map(|c| c.symbol()).collect();
+        assert!(text.contains("▼Mem") && text.contains("sort: mem ▼"), "header arrow");
     }
 
     #[test]
