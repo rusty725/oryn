@@ -51,6 +51,7 @@ mod linegraph;
 mod panels;
 mod power;
 mod procctl;
+mod record;
 mod report;
 #[cfg(test)]
 mod screenshot;
@@ -433,6 +434,28 @@ struct App {
     /// A short message for the footer (text, is-error) and when it was set,
     /// e.g. where `l` saved the log.
     flash: Option<(String, bool, Instant)>,
+    /// The `l` menu (snapshot or record), while open.
+    log_ui: Option<LogUi>,
+    /// A recording, from when it's set up until its end time.
+    recording: Option<record::Recording>,
+}
+
+#[cfg(test)]
+impl App {
+    /// A demo app with its figures filled, for tests in other modules.
+    pub(crate) fn for_tests() -> Self {
+        sysstats::set_demo();
+        let mut a = App::new(Box::new(DemoSource::new()), Duration::from_millis(1000), 1, [true; NP], PanelLayout::default());
+        a.stats.refresh(Want { cpu: true, mem: true, disks: true, net: true, procs: false });
+        a.sample();
+        a
+    }
+}
+
+/// The `l` menu: pick snapshot or record, then the record form.
+enum LogUi {
+    Menu,
+    Form { field: usize, fields: [String; 3], err: Option<String> },
 }
 
 impl App {
@@ -470,6 +493,8 @@ impl App {
             proc_rect: Rect::default(),
             specs_rect: Rect::default(),
             flash: None,
+            log_ui: None,
+            recording: None,
         };
         app.topo = sysstats::cpu_topology(app.stats.cpu_cores.len());
         app.sample();
@@ -481,7 +506,7 @@ impl App {
 
     fn sample(&mut self) {
         // Compact mode shows only temperatures: skip CPU/mem/disk/net/process polling.
-        let want = if self.compact { Want::default() } else { self.want() };
+        let want = if self.compact && self.recording.is_none() { Want::default() } else { self.want() };
         self.stats.refresh(want);
         // Every tick, not only with the GPU panel on: the header shows GPU
         // power too. Cheap: NVIDIA data comes from the running nvidia-smi,
@@ -909,13 +934,138 @@ impl App {
 
     /// Only gather data for panels that are on screen.
     fn want(&self) -> Want {
+        // A running recording needs every figure, shown or not.
+        let rec = self.recording.is_some();
         Want {
-            cpu: self.show[P_CPU],
-            mem: self.show[P_MEM],
-            disks: self.show[P_DISKS],
-            net: self.show[P_NET],
+            cpu: self.show[P_CPU] || rec,
+            mem: self.show[P_MEM] || rec,
+            disks: self.show[P_DISKS] || rec,
+            net: self.show[P_NET] || rec,
             procs: self.show[P_PROC],
         }
+    }
+
+    /// `l` → s: write a snapshot log now and say where.
+    fn snapshot(&mut self) {
+        let (msg, err) = match report::save(self) {
+            Ok(path) => (format!("log saved to {}", path.display()), false),
+            Err(e) => (format!("couldn't write the log: {e}"), true),
+        };
+        self.flash = Some((msg, err, Instant::now()));
+    }
+
+    /// Keys while the `l` menu or the record form is open.
+    fn log_key(&mut self, key: KeyEvent) {
+        let Some(ui) = self.log_ui.take() else { return };
+        match ui {
+            LogUi::Menu => match key.code {
+                KeyCode::Char('s' | 'S') => self.snapshot(),
+                KeyCode::Char('r' | 'R') => {
+                    let now = chrono::Local::now();
+                    self.log_ui = Some(LogUi::Form {
+                        field: 1,
+                        fields: [
+                            "now".into(),
+                            (now + chrono::Duration::hours(1)).format("%Y-%m-%d %H:%M").to_string(),
+                            "1s".into(),
+                        ],
+                        err: None,
+                    });
+                }
+                KeyCode::Char('x' | 'X') if self.recording.is_some() => {
+                    if let Some(mut r) = self.recording.take() {
+                        let _ = r.finish();
+                        self.flash = Some((
+                            format!("recording stopped: {} ({} rows)", r.path.display(), r.rows),
+                            false,
+                            Instant::now(),
+                        ));
+                    }
+                }
+                KeyCode::Esc | KeyCode::Char('q') => {}
+                _ => self.log_ui = Some(LogUi::Menu),
+            },
+            LogUi::Form { mut field, mut fields, err } => {
+                let mut err = err;
+                match key.code {
+                    KeyCode::Esc => return,
+                    KeyCode::Tab | KeyCode::Down => field = (field + 1) % 3,
+                    KeyCode::BackTab | KeyCode::Up => field = (field + 2) % 3,
+                    KeyCode::Backspace => {
+                        fields[field].pop();
+                        err = None;
+                    }
+                    KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => fields[field].clear(),
+                    KeyCode::Char(c) if !c.is_control() && fields[field].chars().count() < 40 => {
+                        fields[field].push(c);
+                        err = None;
+                    }
+                    KeyCode::Enter => {
+                        let now = chrono::Local::now();
+                        match record::parse_form(&fields[0], &fields[1], &fields[2], now) {
+                            Ok((start, end, every)) => match record::Recording::new(start, end, every) {
+                                Ok(r) => {
+                                    if let Some(mut old) = self.recording.take() {
+                                        let _ = old.finish();
+                                    }
+                                    let when = if start <= now {
+                                        "now".to_string()
+                                    } else {
+                                        format!("at {}", start.format("%Y-%m-%d %H:%M:%S"))
+                                    };
+                                    self.flash = Some((
+                                        format!(
+                                            "recording {when} until {} to {}",
+                                            end.format("%Y-%m-%d %H:%M:%S"),
+                                            r.path.display()
+                                        ),
+                                        false,
+                                        Instant::now(),
+                                    ));
+                                    self.recording = Some(r);
+                                    // Fill hidden panels' figures before the first row.
+                                    self.stats.refresh(self.want());
+                                    return;
+                                }
+                                Err(e) => err = Some(format!("couldn't create the file: {e}")),
+                            },
+                            Err(e) => err = Some(e),
+                        }
+                    }
+                    _ => {}
+                }
+                self.log_ui = Some(LogUi::Form { field, fields, err });
+            }
+        }
+    }
+
+    /// After each refresh: let the recording write a row, start its
+    /// snapshot, or finish.
+    fn record_tick(&mut self) {
+        let Some(mut r) = self.recording.take() else { return };
+        let now = chrono::Local::now();
+        let before = r.rows;
+        match r.tick(self, now) {
+            Ok(record::State::Done) => {
+                self.flash = Some((
+                    format!("recording saved to {} ({} rows)", r.path.display(), r.rows),
+                    false,
+                    Instant::now(),
+                ));
+                return;
+            }
+            Ok(_) => {
+                // The full snapshot goes with the first row.
+                if before == 0 && r.rows == 1 {
+                    r.snapshot = report::save(self).ok();
+                }
+            }
+            Err(e) => {
+                self.flash = Some((format!("recording stopped, couldn't write: {e}"), true, Instant::now()));
+                return;
+            }
+        }
+        self.recording = Some(r);
     }
 
     fn toggle(&mut self, i: usize) {
@@ -1115,7 +1265,7 @@ fn main() -> io::Result<()> {
              --panels <list> panels to show: sensors,history,cpu,mem,disks,net,proc,gpu,specs or all\n\n\
              KEYS: ↑/↓ select  c compact  1-9 toggle panel  v panel list  t themes  u °C/°F\n\
                    +/- rate  s sort sensors  p sort processes  n next network  r reset\n\
-                   l write everything shown to a log in /tmp  q quit\n\
+                   l log: s snapshot now, r record from/to as CSV  q quit\n\
                    tab sensors/processes/specs · in specs: enter/y copy line, Y copy all\n\
                    (a double click on a specs line copies it)"
         );
@@ -1415,6 +1565,7 @@ fn run(terminal: &mut DefaultTerminal, app: &mut App) -> io::Result<()> {
         // Sample first, so no stream of input events can ever delay it.
         if last.elapsed() >= app.interval {
             app.sample();
+            app.record_tick();
             last = Instant::now();
         }
         if terminate_requested() {
@@ -1443,6 +1594,10 @@ fn run(terminal: &mut DefaultTerminal, app: &mut App) -> io::Result<()> {
                     continue;
                 }
                 app.pv.prompt = None;
+                if app.log_ui.is_some() {
+                    app.log_key(key);
+                    continue;
+                }
                 if app.picker.is_some() {
                     app.picker_key(key.code);
                     continue;
@@ -1518,13 +1673,7 @@ fn run(terminal: &mut DefaultTerminal, app: &mut App) -> io::Result<()> {
                             app.select_id(&id);
                         }
                     }
-                    KeyCode::Char('l' | 'L') => {
-                        let (msg, err) = match report::save(app) {
-                            Ok(path) => (format!("log saved to {}", path.display()), false),
-                            Err(e) => (format!("couldn't write the log: {e}"), true),
-                        };
-                        app.flash = Some((msg, err, Instant::now()));
-                    }
+                    KeyCode::Char('l' | 'L') => app.log_ui = Some(LogUi::Menu),
                     KeyCode::Char('r') => {
                         for s in &mut app.sensors {
                             s.min = f32::INFINITY;
@@ -1966,6 +2115,9 @@ fn draw(f: &mut Frame, app: &mut App) {
         if app.picker.is_some() {
             draw_picker(f, app);
         }
+        if app.log_ui.is_some() {
+            draw_log_menu(f, app);
+        }
         return;
     }
     let slots = layout(app, body);
@@ -2019,6 +2171,61 @@ fn draw(f: &mut Frame, app: &mut App) {
     if app.view.is_some() {
         draw_view_menu(f, app);
     }
+    if app.log_ui.is_some() {
+        draw_log_menu(f, app);
+    }
+}
+
+/// The `l` popup: snapshot or record, or the record form.
+fn draw_log_menu(f: &mut Frame, app: &App) {
+    let th = app.th();
+    let area = f.area();
+    let key = Style::new().fg(th.accent).bold();
+    let dim = Style::new().fg(th.dim);
+    let mut lines: Vec<Line> = Vec::new();
+    let title;
+    match app.log_ui.as_ref() {
+        Some(LogUi::Menu) => {
+            title = " Log ";
+            lines.push(Line::from(vec![Span::styled(" s ", key), Span::raw(" snapshot: everything shown, now")]));
+            lines.push(Line::from(vec![Span::styled(" r ", key), Span::raw(" record from … to … (CSV)")]));
+            if let Some(r) = &app.recording {
+                lines.push(Line::from(vec![
+                    Span::styled(" x ", key),
+                    Span::raw(format!(" stop the recording ({} rows so far)", r.rows)),
+                ]));
+            }
+            lines.push(Line::styled(" Esc cancel", dim));
+        }
+        Some(LogUi::Form { field, fields, err }) => {
+            title = " Record to CSV ";
+            let names = ["Start", "End", "Every"];
+            for (i, name) in names.iter().enumerate() {
+                let sel = i == *field;
+                let v = if sel { format!("{}█", fields[i]) } else { fields[i].clone() };
+                lines.push(Line::from(vec![
+                    Span::styled(format!(" {name:<6}"), if sel { key } else { Style::new().fg(th.fg) }),
+                    Span::styled(v, if sel { Style::new().fg(th.fg).bg(th.sel_bg) } else { Style::new().fg(th.fg) }),
+                ]));
+            }
+            lines.push(Line::styled(" now · YYYY-MM-DD HH:MM · HH:MM · +30m/+2h", dim));
+            lines.push(Line::styled(" Every: 1s, 500ms, 1m (not faster than the refresh)", dim));
+            lines.push(match err {
+                Some(e) => Line::styled(format!(" {e}"), Style::new().fg(th.crit)),
+                None => Line::styled(" Oryn must keep running while it records", dim),
+            });
+            lines.push(Line::styled(" ↑↓/Tab field · Enter start · Esc cancel", dim));
+        }
+        None => return,
+    }
+    let w = (lines.iter().map(|l| l.width()).max().unwrap_or(20) as u16 + 4).min(area.width);
+    let h = (lines.len() as u16 + 2).min(area.height);
+    let popup = Rect::new(area.x + (area.width - w) / 2, area.y + (area.height - h) / 2, w, h);
+    f.render_widget(Clear, popup);
+    f.render_widget(
+        Paragraph::new(lines).block(panel(&th, Line::from(title)).style(Style::new().bg(th.bg).fg(th.fg))),
+        popup,
+    );
 }
 
 /// How long a footer message stays up.
@@ -2070,8 +2277,22 @@ fn draw_footer(f: &mut Frame, app: &App, footer: Rect, th: &Theme) {
     let flash = app.flash.as_ref().filter(|f| f.2.elapsed() < FLASH_FOR).map(|(msg, err, _)| {
         Span::styled(format!(" {msg}  "), Style::new().fg(if *err { th.crit } else { th.ok }).bold())
     });
+    // A recording: "● REC until 18:30" (or when it starts).
+    let rec = app.recording.as_ref().map(|r| {
+        let now = chrono::Local::now();
+        let fmt = |t: chrono::DateTime<chrono::Local>| {
+            if t.date_naive() == now.date_naive() { t.format("%H:%M").to_string() } else { t.format("%m-%d %H:%M").to_string() }
+        };
+        let text = if now < r.start {
+            format!(" ◷ REC {}–{}  ", fmt(r.start), fmt(r.end))
+        } else {
+            format!(" ● REC until {}  ", fmt(r.end))
+        };
+        Span::styled(text, Style::new().fg(th.crit).bold())
+    });
     let mut budget = footer.width as usize - th.name.len().min(footer.width as usize);
     budget = budget.saturating_sub(flash.as_ref().map_or(0, |f| f.width()));
+    budget = budget.saturating_sub(rec.as_ref().map_or(0, |r| r.width()));
     let mut keep = [false; 14];
     let mut by_prio: Vec<usize> = (0..hints.len()).collect();
     by_prio.sort_by_key(|&i| hints[i].2);
@@ -2105,7 +2326,7 @@ fn draw_footer(f: &mut Frame, app: &App, footer: Rect, th: &Theme) {
     budget -= note.chars().count();
     // …then whatever other hints still fit.
     take(&mut keep, &mut budget, u8::MAX);
-    let mut spans: Vec<Span> = flash.into_iter().collect();
+    let mut spans: Vec<Span> = rec.into_iter().chain(flash).collect();
     for (i, (key, label, _)) in hints.iter().enumerate() {
         if keep[i] {
             spans.push(Span::styled(format!(" {key} "), Style::new().fg(th.on_badge).bg(th.dim)));
@@ -2882,6 +3103,32 @@ mod render_fuzz {
         t.draw(|f| draw(f, &mut a)).unwrap();
         let text: String = t.backend().buffer().content().iter().map(|c| c.symbol()).collect();
         assert!(text.contains("▼Mem") && text.contains("sort: mem ▼"), "header arrow");
+    }
+
+    #[test]
+    fn log_menu_and_record_form() {
+        let mut a = app();
+        a.log_ui = Some(LogUi::Menu);
+        // x does nothing without a recording; the menu stays.
+        a.log_key(key(KeyCode::Char('x')));
+        assert!(matches!(a.log_ui, Some(LogUi::Menu)));
+        a.log_key(key(KeyCode::Char('r')));
+        let Some(LogUi::Form { field, fields, .. }) = &a.log_ui else { panic!("form") };
+        assert_eq!((*field, fields[0].as_str(), fields[2].as_str()), (1, "now", "1s"));
+        // Clear the end field and type a bad one: Enter shows an error.
+        a.log_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+        for c in "soon".chars() {
+            a.log_key(key(KeyCode::Char(c)));
+        }
+        a.log_key(key(KeyCode::Enter));
+        let Some(LogUi::Form { err, fields, .. }) = &a.log_ui else { panic!("form stays open") };
+        assert!(err.is_some() && fields[1] == "soon");
+        assert!(a.recording.is_none());
+        // Drawn without panicking at a small size, then Esc closes it.
+        let mut t = Terminal::new(TestBackend::new(50, 14)).unwrap();
+        t.draw(|f| draw(f, &mut a)).unwrap();
+        a.log_key(key(KeyCode::Esc));
+        assert!(a.log_ui.is_none());
     }
 
     #[test]

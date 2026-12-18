@@ -381,7 +381,7 @@ reference.
 | + / -      | refresh interval +100 ms / −100 ms (100 ms – 10 s) |
 | s          | sort by name / hottest      |
 | r          | reset min/max and history   |
-| l, L       | write everything shown to a log in `/tmp` (see [Log](#log)) |
+| l, L       | log menu: **s** snapshot now, **r** record from … to … as CSV (see [Log](#log)) |
 | q, Esc     | quit                        |
 
 The mouse works too: the wheel scrolls and a click selects, in both the sensor
@@ -453,7 +453,12 @@ shows just the temperature.
 
 ## Log
 
-Press **l** (or **L**) to write everything Oryn is showing to a text file in `/tmp`,
+Press **l** (or **L**) for the log menu: **s** takes a snapshot now, **r**
+records a stretch of time.
+
+### Snapshot
+
+**s** writes everything Oryn is showing to a text file in `/tmp`,
 named after the date and time (`/tmp/oryn-20261017-164503.log`); the footer
 says where it went. It has the header figures, every sensor with its current,
 min, max and critical temperature (all of them, not only the rows that fit on
@@ -463,6 +468,32 @@ the system specs. Hidden panels are left out, since their figures aren't kept
 up to date; in compact mode the log has the temperatures and GPUs only. The
 file is readable only by you, also under `sudo`, because process command
 lines can contain private details.
+
+### Recording
+
+**r** opens a form with three fields (↑/↓ or Tab to move, Enter to start, Esc
+to cancel):
+
+| Field | Accepts | Default |
+|-------|---------|---------|
+| Start | `now`, `2026-12-19 08:00`, `08:00` (today), `+30m` | now |
+| End   | the same, counted from the start (`+2h`); a time of day before the start means the next day | an hour from now |
+| Every | `1s`, `500ms`, `5m`, `1h` | 1 s |
+
+Between start and end Oryn writes one CSV row per sample to
+`/tmp/oryn-record-<start>.csv`: the time, CPU usage, average and fastest core
+clock, CPU power, load, memory and swap, each GPU's usage, temperature and
+power, each disk's read/write and each interface's down/up rate (bytes per
+second), and every sensor's temperature in °C. It opens in any spreadsheet.
+A full snapshot log is written when the first row is, for the details the CSV
+leaves out. Figures for hidden panels (and in compact mode) are gathered
+anyway while recording. Samples can't come faster than the refresh rate
+(**+/-**).
+
+The footer shows `● REC until 18:30` (or `◷ REC 08:00–10:00` while waiting for
+the start). Oryn has to keep running: quitting ends the recording, keeping
+what was written. **l** then **x** stops it early. Like the snapshot, the
+file is readable only by you.
 
 ## Compact mode
 

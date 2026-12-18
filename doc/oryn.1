@@ -96,8 +96,17 @@ Refresh interval up or down by 100 ms.
 Sort sensors by name or temperature; reset min/max.
 .TP
 .B l, L
-Write everything shown (header, every sensor, each visible panel) to
-\fI/tmp/oryn\-<date>\-<time>.log\fR, readable by you only.
+Log menu.
+.B s
+writes everything shown (header, every sensor, each visible panel) to
+\fI/tmp/oryn\-<date>\-<time>.log\fR;
+.B r
+records from a start to an end time (\fBnow\fR, \fIYYYY\-MM\-DD HH:MM\fR,
+\fIHH:MM\fR or \fB+2h\fR), one CSV row per sample (every 1 s by default), to
+\fI/tmp/oryn\-record\-<start>.csv\fR, plus a snapshot at the first row;
+.B x
+stops a recording. Oryn must keep running while it records. Files are
+readable by you only.
 .TP
 .B p, n
 Process sort order (cpu, mem, pid, program, command, user, nice); next
