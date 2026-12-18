@@ -211,9 +211,9 @@ fn parse_saved(text: &str) -> Option<([bool; NP], PanelLayout)> {
     // Old files listed only the shown panels: anything unlisted from back
     // then was hidden, so treat the original seven that way.
     if any && !text.contains('-') && !text.contains(':') {
-        for i in 0..P_GPU {
+        for (i, s) in show.iter_mut().enumerate().take(P_GPU) {
             if !text.trim().split(',').any(|p| panel_index(p.trim()) == Some(i)) {
-                show[i] = false;
+                *s = false;
             }
         }
     }

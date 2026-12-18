@@ -415,7 +415,8 @@ impl Source for DemoSource {
         self.tick += 1.0;
         let t = self.tick;
         let cpu = "AMD Ryzen 9 9950X3D";
-        let specs: [(&str, &str, f64, f64, f64, Option<f32>, bool); 9] = [
+        type Spec<'a> = (&'a str, &'a str, f64, f64, f64, Option<f32>, bool);
+        let specs: [Spec; 9] = [
             ("k10temp Tctl", cpu, 36.0, 3.0, 0.08, None, true),
             ("k10temp Tccd1", cpu, 27.0, 2.0, 0.11, None, true),
             ("k10temp Tccd2", cpu, 25.0, 2.0, 0.07, None, true),
