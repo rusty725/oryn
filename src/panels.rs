@@ -156,7 +156,7 @@ pub fn draw_cpu(
     let ghz = |m: u64| m as f64 / 1000.0;
     let mhz = match (s.cpu_freq_mhz, s.cpu_freq_max_mhz) {
         (0, _) => String::new(),
-        (avg, max) if max > avg + 50 => format!(" · {:.2} GHz avg · {:.2} max", ghz(avg), ghz(max)),
+        (avg, max) if max > avg + 50 => format!(" · {:.2} GHz avg · {:.2} fastest", ghz(avg), ghz(max)),
         (avg, _) => format!(" · {:.2} GHz", ghz(avg)),
     };
     let up = s.uptime;

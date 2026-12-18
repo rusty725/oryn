@@ -509,11 +509,15 @@ system panels on the right; narrower terminals stack them.
 
 The CPU panel's title shows the clock speed the cores actually run at,
 refreshed every tick: the average over all cores and the fastest one
-(`4.21 GHz avg · 5.62 max`; a single number when they're about equal). On
-Linux it comes from the kernel's measured average (`cpuinfo_avg_freq`, Linux
-6.14+), else from `/proc/cpuinfo` (measured the same way on x86), and only as
-a last resort from `scaling_cur_freq`, which on newer kernels is just the
-speed the driver asked for.
+(`4.21 GHz avg · 5.62 fastest`; a single number when they're about equal).
+On Linux it comes from the kernel's measured average (`cpuinfo_avg_freq`,
+Linux 6.14+), else from `/proc/cpuinfo` (measured the same way on x86), and
+only as a last resort from `scaling_cur_freq`, which on newer kernels is just
+the speed the driver asked for. On FreeBSD it is `dev.cpu.N.freq`, which the
+kernel measures over a 1 ms spin on that core when read: a deeply idle core
+can read low (an idle Intel P-core may show ~400 MHz) until it has work. The
+CPU's top clock is on the specs panel's CPU line ("up to …"); with Intel HWP
+it comes from the CPU itself (CPUID), as FreeBSD lists only the base clock.
 
 The specs panel's **Desktop** line names your desktop environment or
 compositor with its version, e.g. `KDE Plasma 6.2.4 · Wayland` or
