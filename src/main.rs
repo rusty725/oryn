@@ -1010,6 +1010,14 @@ impl App {
                 };
                 match key.code {
                     KeyCode::Esc => return,
+                    // In a date/time box ↑/↓ change the part under the cursor.
+                    KeyCode::Up | KeyCode::Down if mask.is_some() => {
+                        if let Some(m) = mask {
+                            let d = if key.code == KeyCode::Up { 1 } else { -1 };
+                            record::mask_step(&mut vals[field], m, slot.min(slots - 1), d);
+                            err = None;
+                        }
+                    }
                     KeyCode::Tab | KeyCode::Down => field = goto((field + 1) % 5, &mut slot),
                     KeyCode::BackTab | KeyCode::Up => field = goto((field + 4) % 5, &mut slot),
                     // In a date/time box the arrows move between digits.
@@ -2285,7 +2293,7 @@ fn draw_log_menu(f: &mut Frame, app: &App) {
                 Some(e) => Line::styled(format!(" {e}"), Style::new().fg(th.crit)),
                 None => Line::styled(" Oryn must keep running while it records", dim),
             });
-            lines.push(Line::styled(" ↑↓/Tab box · ←→ digit · Enter start · Esc cancel", dim));
+            lines.push(Line::styled(" Tab box · ←→ digit · ↑↓ change · Enter start · Esc", dim));
         }
         None => return,
     }
@@ -3211,6 +3219,12 @@ mod render_fuzz {
         a.log_key(key(KeyCode::Char('4')));
         let Some(LogUi::Form { vals, .. }) = &a.log_ui else { panic!("form") };
         assert_eq!(vals[3], "09:40");
+        // ↑/↓ in a time box change the minute under the cursor, not the box.
+        a.log_key(key(KeyCode::Up));
+        a.log_key(key(KeyCode::Up));
+        a.log_key(key(KeyCode::Down));
+        let Some(LogUi::Form { vals, field, .. }) = &a.log_ui else { panic!("form") };
+        assert_eq!((vals[3].as_str(), *field), ("09:41", 3));
         // Drawn without panicking at a small size, then Esc closes it.
         let mut t = Terminal::new(TestBackend::new(50, 14)).unwrap();
         t.draw(|f| draw(f, &mut a)).unwrap();

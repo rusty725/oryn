@@ -191,6 +191,36 @@ pub fn digit_slots(mask: &str) -> Vec<usize> {
     mask.chars().enumerate().filter(|(_, c)| *c == '#').map(|(i, _)| i).collect()
 }
 
+/// ↑/↓ in a date or time box: step the part under the cursor (year, month
+/// or day; hour or minute) by `delta`, carrying over like a calendar or a
+/// clock (Dec 31 + 1 day = Jan 1, 23:59 + 1 min = 00:00). A value that
+/// isn't a real date or time yet is left alone.
+pub fn mask_step(value: &mut String, mask: &str, slot: usize, delta: i32) {
+    use chrono::{Datelike, Months};
+    if mask == DATE_MASK {
+        let Ok(d) = parse_date(value) else { return };
+        let stepped = match slot {
+            // Year: same month and day (Feb 29 -> Feb 28).
+            0..=3 => {
+                let m = Months::new(12 * delta.unsigned_abs());
+                if delta >= 0 { d.checked_add_months(m) } else { d.checked_sub_months(m) }
+            }
+            4 | 5 => {
+                let m = Months::new(delta.unsigned_abs());
+                if delta >= 0 { d.checked_add_months(m) } else { d.checked_sub_months(m) }
+            }
+            _ => d.checked_add_signed(chrono::Duration::days(delta as i64)),
+        };
+        if let Some(n) = stepped.filter(|n| (1000..=9999).contains(&n.year())) {
+            *value = n.format("%Y-%m-%d").to_string();
+        }
+    } else if mask == TIME_MASK {
+        let Ok(t) = parse_time(value) else { return };
+        let step = if slot <= 1 { chrono::Duration::hours(delta as i64) } else { chrono::Duration::minutes(delta as i64) };
+        *value = t.overflowing_add_signed(step).0.format("%H:%M").to_string();
+    }
+}
+
 /// Type `digit` into slot `slot` of a masked value (the slot-th digit),
 /// keeping the separators. Returns the next slot (== number of slots when
 /// the box is full).
@@ -298,6 +328,29 @@ mod tests {
         assert_eq!(mask_put(&mut t, TIME_MASK, 2, '3'), 3);
         assert_eq!(t, "14:35");
         assert_eq!(digit_slots(TIME_MASK), [0, 1, 3, 4]);
+    }
+
+    #[test]
+    fn arrows_step_dates_and_times() {
+        let step = |v: &str, mask: &str, slot: usize, d: i32| {
+            let mut s = v.to_string();
+            mask_step(&mut s, mask, slot, d);
+            s
+        };
+        // Day, with month and year carry.
+        assert_eq!(step("2026-12-31", DATE_MASK, 7, 1), "2027-01-01");
+        assert_eq!(step("2026-03-01", DATE_MASK, 6, -1), "2026-02-28");
+        // Month and year keep the day where they can.
+        assert_eq!(step("2026-01-31", DATE_MASK, 5, 1), "2026-02-28");
+        assert_eq!(step("2026-12-18", DATE_MASK, 4, 1), "2027-01-18");
+        assert_eq!(step("2028-02-29", DATE_MASK, 2, 1), "2029-02-28");
+        assert_eq!(step("2026-12-18", DATE_MASK, 0, -1), "2025-12-18");
+        // Hours wrap, minutes carry into the hour.
+        assert_eq!(step("23:30", TIME_MASK, 0, 1), "00:30");
+        assert_eq!(step("12:59", TIME_MASK, 3, 1), "13:00");
+        assert_eq!(step("00:00", TIME_MASK, 4, -1), "23:59");
+        // Not a real date yet: unchanged.
+        assert_eq!(step("2026-02-30", DATE_MASK, 7, 1), "2026-02-30");
     }
 
     #[test]

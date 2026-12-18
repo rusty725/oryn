@@ -481,7 +481,10 @@ lines can contain private details.
 
 The date (`YYYY-MM-DD`) and time (`HH:MM`, 24 h) boxes keep their dashes and
 colon: type digits over the ones shown, ←/→ move between digits, and a full
-box moves on to the next. ↑/↓ or Tab change box, Enter starts, Esc cancels.
+box moves on to the next. ↑/↓ scroll the part under the cursor (year, month
+or day; hour or minute), carrying over like a calendar or clock (Dec 31 → Jan
+1, 23:59 → 00:00). Tab and Shift+Tab change box (↑/↓ too, in **Every**),
+Enter starts, Esc cancels.
 A start that is already past means now. **Every** takes `1s`, `500ms`, `5m`
 or `1h`.
 
