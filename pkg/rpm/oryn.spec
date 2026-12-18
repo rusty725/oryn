@@ -8,7 +8,7 @@
 %global _docdir_fmt %{name}
 
 Name:           oryn
-Version:        0.1.13
+Version:        0.1.14
 Release:        1%{?dist}
 Summary:        Terminal hardware monitor with every temperature sensor
 
@@ -57,6 +57,17 @@ install -Dm0644 doc/oryn.1 %{buildroot}%{_mandir}/man1/oryn.1
 %{_mandir}/man1/oryn.1*
 
 %changelog
+* Fri Dec 18 2026 rusty725 <rusty725@users.noreply.github.com> - 0.1.14-1
+- FreeBSD: live per-core clocks; real max clock on Intel HWP (CPUID)
+- CPU title shows the fastest core as "fastest"
+- Specs panel: select a line (Tab, arrows, click) and copy it (double
+  click, Enter, y; Y copies all) via wl-copy/xclip/xsel or OSC 52
+- Process list: sort by any column; click a header to sort or reverse
+- Log menu (l): snapshot now, or record from a start to an end date and
+  time as CSV at a chosen interval
+- SMART: enclosure devices (ses) skipped; stricter standby detection
+- UID 0 shown as root; fixes for Rust 1.100 clippy
+
 * Tue Nov 03 2026 rusty725 <rusty725@users.noreply.github.com> - 0.1.13-1
 - Line graphs: CPU, GPU, network and temperature histories drawn as lines
   on a faint grid (600 samples; very short graphs keep braille dots);
