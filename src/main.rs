@@ -38,6 +38,7 @@ use ratatui::{
 #[cfg_attr(target_os = "freebsd", allow(dead_code))]
 mod devnames;
 mod battery;
+mod clipboard;
 mod cmd;
 #[cfg(target_os = "freebsd")]
 mod freebsd;
@@ -412,6 +413,10 @@ struct App {
     pv: panels::ProcView,
     /// Tab: arrow and action keys go to the process list instead of sensors.
     focus_proc: bool,
+    /// Tab (or a click): arrow keys select a specs line, Enter/y copies it.
+    focus_specs: bool,
+    /// The selected specs line.
+    spec_sel: usize,
     /// Panels that are switched on but scrolled out of the last frame because
     /// the terminal is too short for all of them.
     offscreen: std::cell::RefCell<Offscreen>,
@@ -421,6 +426,7 @@ struct App {
     /// Where the sensor table and process list were last drawn (mouse hits).
     table_rect: Rect,
     proc_rect: Rect,
+    specs_rect: Rect,
     /// A short message for the footer (text, is-error) and when it was set,
     /// e.g. where `l` saved the log.
     flash: Option<(String, bool, Instant)>,
@@ -452,10 +458,13 @@ impl App {
             battery: None,
             pv: Default::default(),
             focus_proc: false,
+            focus_specs: false,
+            spec_sel: 0,
             offscreen: Default::default(),
             scroll: 0,
             table_rect: Rect::default(),
             proc_rect: Rect::default(),
+            specs_rect: Rect::default(),
             flash: None,
         };
         app.topo = sysstats::cpu_topology(app.stats.cpu_cores.len());
@@ -598,7 +607,81 @@ impl App {
     /// Do keys go to the process list? (Tab switches; it's automatic when
     /// the sensor table is hidden.)
     fn proc_focused(&self) -> bool {
-        !self.compact && self.show[P_PROC] && (self.focus_proc || !self.show[P_SENSORS])
+        !self.compact && self.show[P_PROC] && !self.specs_focused() && (self.focus_proc || !self.show[P_SENSORS])
+    }
+
+    /// Do keys go to the specs panel?
+    fn specs_focused(&self) -> bool {
+        !self.compact && self.show[P_SPECS] && self.focus_specs
+    }
+
+    /// Tab: the keys go round the sensor table, the process list and the
+    /// specs panel (those that are shown); BackTab goes the other way.
+    fn cycle_focus(&mut self, back: bool) {
+        let next = self.next_focus(back);
+        self.focus_specs = next == 2;
+        self.focus_proc = next == 1;
+    }
+
+    /// Where Tab (or BackTab) moves the keys: 0 sensors, 1 processes, 2 specs.
+    fn next_focus(&self, back: bool) -> usize {
+        let on = [self.show[P_SENSORS], self.show[P_PROC], self.show[P_SPECS]];
+        let cur = if self.specs_focused() {
+            2
+        } else if self.proc_focused() {
+            1
+        } else {
+            0
+        };
+        let step = if back { 2 } else { 1 };
+        let mut next = cur;
+        for _ in 0..3 {
+            next = (next + step) % 3;
+            if on[next] {
+                break;
+            }
+        }
+        next
+    }
+
+    /// Keys for the focused specs panel. Returns false if not handled here.
+    fn specs_key(&mut self, key: KeyEvent) -> bool {
+        let n = self.specs.as_ref().map_or(0, |(s, _)| s.lines.len());
+        if n == 0 {
+            return false;
+        }
+        let cur = self.spec_sel.min(n - 1);
+        match key.code {
+            KeyCode::Down | KeyCode::Char('j') => self.spec_sel = (cur + 1) % n,
+            KeyCode::Up | KeyCode::Char('k') => self.spec_sel = (cur + n - 1) % n,
+            KeyCode::Home => self.spec_sel = 0,
+            KeyCode::End => self.spec_sel = n - 1,
+            KeyCode::Enter | KeyCode::Char('y') => self.copy_spec(false),
+            KeyCode::Char('Y') => self.copy_spec(true),
+            _ => return false,
+        }
+        true
+    }
+
+    /// Copy the selected specs line ("CPU: …"), or all of them, to the
+    /// clipboard, and say so in the footer.
+    fn copy_spec(&mut self, all: bool) {
+        let Some((specs, _)) = self.specs.as_ref() else { return };
+        if specs.lines.is_empty() {
+            return;
+        }
+        let line = |l: &specs::Line| format!("{}: {}", l.label, panels::spec_value(l));
+        let sel = self.spec_sel.min(specs.lines.len() - 1);
+        let (text, what) = if all {
+            (specs.lines.iter().map(line).collect::<Vec<_>>().join("\n"), "all specs".to_string())
+        } else {
+            (line(&specs.lines[sel]), specs.lines[sel].label.to_string())
+        };
+        self.flash = Some(match clipboard::copy(&text) {
+            Ok(clipboard::Via::Tool(t)) => (format!("copied {what} ({t})"), false, Instant::now()),
+            Ok(clipboard::Via::Terminal) => (format!("copied {what} (terminal clipboard)"), false, Instant::now()),
+            Err(e) => (format!("couldn't copy: {e}"), true, Instant::now()),
+        });
     }
 
     /// Move the process selection by `delta` rows.
@@ -742,6 +825,7 @@ impl App {
         let at = ratatui::layout::Position { x: m.column, y: m.row };
         let in_proc = self.show[P_PROC] && !self.compact && self.proc_rect.contains(at);
         let in_table = self.show[P_SENSORS] && !self.compact && self.table_rect.contains(at);
+        let in_specs = self.show[P_SPECS] && !self.compact && self.specs_rect.contains(at);
         if self.picker.is_some() || self.view.is_some() || self.pv.prompt.is_some() {
             return;
         }
@@ -749,9 +833,11 @@ impl App {
             MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => {
                 let d = if m.kind == MouseEventKind::ScrollDown { 1 } else { -1 };
                 if in_proc {
+                    self.focus_specs = false;
                     self.focus_proc = true;
                     self.proc_move(d * 3);
                 } else if in_table {
+                    self.focus_specs = false;
                     self.focus_proc = false;
                     self.move_sel(d);
                 } else {
@@ -759,7 +845,18 @@ impl App {
                 }
             }
             MouseEventKind::Down(MouseButton::Left) => {
-                if in_proc {
+                // A click on a specs line selects and copies it; a click
+                // anywhere else takes the keys away from the specs panel.
+                self.focus_specs = in_specs;
+                if in_specs {
+                    let n = self.specs.as_ref().map_or(0, |(s, _)| s.lines.len());
+                    // Rows start below the top border.
+                    let row = m.row.saturating_sub(self.specs_rect.y + 1) as usize;
+                    if m.row > self.specs_rect.y && row < n {
+                        self.spec_sel = row;
+                        self.copy_spec(false);
+                    }
+                } else if in_proc {
                     self.focus_proc = true;
                     let vis = self.pv.visible(&self.stats.procs);
                     if let Some(row) = row_at(m.row, self.pv.first_row_y, self.pv.page, self.pv.offset, vis.len()) {
@@ -994,7 +1091,9 @@ fn main() -> io::Result<()> {
              --panels <list> panels to show: sensors,history,cpu,mem,disks,net,proc,gpu,specs or all\n\n\
              KEYS: ↑/↓ select  c compact  1-9 toggle panel  v panel list  t themes  u °C/°F\n\
                    +/- rate  s sort sensors  p sort processes  n next network  r reset\n\
-                   l write everything shown to a log in /tmp  q quit"
+                   l write everything shown to a log in /tmp  q quit\n\
+                   tab sensors/processes/specs · in specs: enter/y copy line, Y copy all\n\
+                   (a click on a specs line copies it)"
         );
         return Ok(());
     }
@@ -1340,9 +1439,10 @@ fn run(terminal: &mut DefaultTerminal, app: &mut App) -> io::Result<()> {
                     continue;
                 }
                 if matches!(key.code, KeyCode::Tab | KeyCode::BackTab) {
-                    if app.show[P_PROC] && app.show[P_SENSORS] {
-                        app.focus_proc = !app.focus_proc;
-                    }
+                    app.cycle_focus(key.code == KeyCode::BackTab);
+                    continue;
+                }
+                if app.specs_focused() && app.specs_key(key) {
                     continue;
                 }
                 if app.proc_focused() && app.proc_key(key) {
@@ -1834,6 +1934,7 @@ fn draw(f: &mut Frame, app: &mut App) {
     draw_header(f, app, header);
     app.table_rect = Rect::default();
     app.proc_rect = Rect::default();
+    app.specs_rect = Rect::default();
     app.pv.focused = app.proc_focused();
 
     if app.compact {
@@ -1866,7 +1967,11 @@ fn draw(f: &mut Frame, app: &mut App) {
             Slot::Panel(P_GPU) => {
                 panels::draw_gpu(f, area, &app.gpu.gpus, &th, P_GPU + 1, matches!(app.unit, Unit::F))
             }
-            Slot::Panel(P_SPECS) => panels::draw_specs(f, area, app.specs.as_ref().map(|s| &s.0), &th, P_SPECS + 1),
+            Slot::Panel(P_SPECS) => {
+                app.specs_rect = area;
+                let sel = app.specs_focused().then_some(app.spec_sel);
+                panels::draw_specs(f, area, app.specs.as_ref().map(|s| &s.0), &th, P_SPECS + 1, sel)
+            }
             Slot::Panel(P_MEM) => panels::draw_mem(f, area, &app.stats, &th, P_MEM + 1),
             Slot::Panel(P_DISKS) => panels::draw_disks(f, area, &app.stats, &th, P_DISKS + 1),
             Slot::Panel(P_NET) => panels::draw_net(f, area, &app.stats, &th, P_NET + 1),
@@ -1899,8 +2004,10 @@ const FLASH_FOR: Duration = Duration::from_secs(6);
 /// The key-hint bar at the bottom.
 fn draw_footer(f: &mut Frame, app: &App, footer: Rect, th: &Theme) {
     // In compact mode only some keys do anything.
-    let both = app.show[P_PROC] && app.show[P_SENSORS];
+    // Tab goes round the sensor table, process list and specs panel.
+    let both = [P_SENSORS, P_PROC, P_SPECS].iter().filter(|&&p| app.show[p]).count() > 1;
     let pf = app.proc_focused();
+    let tab_to = ["sensors", "processes", "specs"][app.next_focus(false)];
     let useful = |k: &str| {
         if app.compact {
             return matches!(k, "c" | "t" | "u" | "s" | "+/-" | "l" | "q");
@@ -1917,7 +2024,7 @@ fn draw_footer(f: &mut Frame, app: &App, footer: Rect, th: &Theme) {
     // Key hints, in display order, each with a priority (lower = kept longer)
     // so narrow terminals drop the least important ones instead of cutting off.
     let hints: [(&str, &str, u8); 14] = [
-        ("tab", if pf { "sensors" } else { "processes" }, 3),
+        ("tab", tab_to, 3),
         ("↑↓", "select", 4),
         ("1-9", "panels", 1),
         ("v", "view", 0),
@@ -2693,6 +2800,60 @@ mod render_fuzz {
         let mut a = App::new(Box::new(DemoSource::new()), Duration::from_millis(1000), 1, [true; NP], PanelLayout::default());
         a.stats.refresh(Want { cpu: true, mem: true, disks: true, net: true, procs: true });
         a
+    }
+
+    fn key(c: KeyCode) -> KeyEvent {
+        KeyEvent::new(c, KeyModifiers::NONE)
+    }
+
+    #[test]
+    fn tab_goes_round_sensors_processes_specs() {
+        let mut a = app();
+        assert!(!a.proc_focused() && !a.specs_focused());
+        a.cycle_focus(false);
+        assert!(a.proc_focused() && !a.specs_focused());
+        a.cycle_focus(false);
+        assert!(a.specs_focused() && !a.proc_focused());
+        a.cycle_focus(false);
+        assert!(!a.proc_focused() && !a.specs_focused());
+        // BackTab: sensors -> specs.
+        a.cycle_focus(true);
+        assert!(a.specs_focused());
+        // Specs hidden: Tab skips it.
+        a.cycle_focus(false);
+        a.show[P_SPECS] = false;
+        a.cycle_focus(false);
+        assert!(a.proc_focused());
+        a.cycle_focus(false);
+        assert!(!a.proc_focused() && !a.specs_focused());
+    }
+
+    #[test]
+    fn specs_selection_keys_wrap() {
+        let mut a = app();
+        a.specs = Some((
+            specs::Specs {
+                lines: ["OS", "CPU", "RAM"]
+                    .iter()
+                    .map(|l| specs::Line { label: l, kind: "", value: format!("{l} value") })
+                    .collect(),
+            },
+            0,
+        ));
+        a.focus_specs = true;
+        assert!(a.specs_key(key(KeyCode::Down)) && a.spec_sel == 1);
+        assert!(a.specs_key(key(KeyCode::End)) && a.spec_sel == 2);
+        assert!(a.specs_key(key(KeyCode::Down)) && a.spec_sel == 0);
+        assert!(a.specs_key(key(KeyCode::Up)) && a.spec_sel == 2);
+        assert!(a.specs_key(key(KeyCode::Home)) && a.spec_sel == 0);
+        // Other keys fall through to the global ones.
+        assert!(!a.specs_key(key(KeyCode::Char('q'))));
+        // The highlighted line is drawn with the hint in the title.
+        let mut t = Terminal::new(TestBackend::new(60, 6)).unwrap();
+        t.draw(|f| panels::draw_specs(f, f.area(), a.specs.as_ref().map(|s| &s.0), &a.th(), P_SPECS + 1, Some(1)))
+            .unwrap();
+        let text: String = t.backend().buffer().content().iter().map(|c| c.symbol()).collect();
+        assert!(text.contains("enter/y copy") && text.contains("CPU value"), "{text}");
     }
 
     #[test]

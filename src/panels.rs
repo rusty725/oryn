@@ -965,30 +965,57 @@ fn draw_one_gpu(f: &mut Frame, area: Rect, g: &crate::gpustats::GpuView, show_na
 // System specs
 // ---------------------------------------------------------------------------
 
-pub fn draw_specs(f: &mut Frame, area: Rect, specs: Option<&crate::specs::Specs>, th: &Theme, key: usize) {
-    let b = block(th, key, vec![Span::raw("specs")]);
+/// A specs line's text as shown: Uptime is live, the rest was read once.
+pub fn spec_value(l: &crate::specs::Line) -> String {
+    if l.label == "Uptime" {
+        let up = sysinfo::System::uptime();
+        format!("{}d {}h {}m", up / 86400, (up / 3600) % 24, (up / 60) % 60)
+    } else {
+        l.value.clone()
+    }
+}
+
+/// The specs panel. `sel` is the highlighted line while the panel has the
+/// keys (Tab or a click): Enter or `y` copies it, `Y` copies them all.
+pub fn draw_specs(
+    f: &mut Frame,
+    area: Rect,
+    specs: Option<&crate::specs::Specs>,
+    th: &Theme,
+    key: usize,
+    sel: Option<usize>,
+) {
+    let mut title = vec![Span::raw("specs")];
+    if sel.is_some() {
+        title.push(Span::styled(" · enter/y copy · Y all ", Style::new().fg(th.dim)));
+    }
+    let mut b = block(th, key, title);
+    if sel.is_some() {
+        b = b.border_style(Style::new().fg(th.accent));
+    }
     let inner = b.inner(area);
     f.render_widget(b, area);
     let Some(specs) = specs else {
         f.render_widget(Paragraph::new(Line::styled("gathering…", Style::new().fg(th.dim))), inner);
         return;
     };
-    let up = sysinfo::System::uptime();
     let w = inner.width as usize;
+    let sel = sel.map(|s| s.min(specs.lines.len().saturating_sub(1)));
     let lines: Vec<Line> = specs
         .lines
         .iter()
-        .map(|l| {
+        .enumerate()
+        .map(|(i, l)| {
             let color = if l.kind.is_empty() { th.accent } else { crate::themes::kind_color(l.kind, th) };
-            let value = if l.label == "Uptime" {
-                format!("{}d {}h {}m", up / 86400, (up / 3600) % 24, (up / 60) % 60)
-            } else {
-                l.value.clone()
-            };
-            Line::from(vec![
+            let line = Line::from(vec![
                 Span::styled(format!("{:<9}", l.label), Style::new().fg(color).add_modifier(Modifier::BOLD)),
-                Span::styled(ellipsize(&value, w.saturating_sub(9)), Style::new().fg(th.fg)),
-            ])
+                Span::styled(ellipsize(&spec_value(l), w.saturating_sub(9)), Style::new().fg(th.fg)),
+            ]);
+            if sel == Some(i) {
+                line.style(Style::new().bg(th.sel_bg).add_modifier(Modifier::BOLD))
+            } else {
+                line
+            }
         })
         .collect();
     f.render_widget(Paragraph::new(lines), inner);

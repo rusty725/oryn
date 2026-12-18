@@ -58,8 +58,19 @@ Quit.
 .B \(ua \(da, k j
 Select a sensor (its history is graphed).
 .TP
-.B Tab
-Move the keys between the sensor table and the process list.
+.B Tab, Shift-Tab
+Move the keys between the sensor table, the process list and the specs
+panel.
+.TP
+.B Enter, y, Y
+In the specs panel: copy the selected line (\fBY\fR: every line) to the
+clipboard, with
+.BR wl-copy ,
+.B xclip
+or
+.B xsel
+when installed, else through the terminal (OSC 52). A click on a specs line
+copies it too.
 .TP
 .B PgUp PgDn
 Scroll the panels, one at a time, when the window is too short for all of

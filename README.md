@@ -373,7 +373,7 @@ reference.
 | Key        | Action                      |
 |------------|-----------------------------|
 | ↑/↓, k/j   | select sensor for the chart |
-| Tab        | move the keys between the sensor table and the process list |
+| Tab        | move the keys between the sensor table, the process list and the specs panel (Shift+Tab goes back) |
 | PgUp/PgDn  | scroll the panels when the window is too short for all of them |
 | t          | color scheme picker (live preview; Enter keeps, Esc cancels) |
 | T          | cycle to the next color scheme |
@@ -385,8 +385,9 @@ reference.
 | q, Esc     | quit                        |
 
 The mouse works too: the wheel scrolls and a click selects, in both the sensor
-table and the process list; elsewhere it scrolls the panels. Hold Shift to
-select text with the mouse.
+table and the process list; elsewhere it scrolls the panels. A click on a line
+of the specs panel copies it (see [Copying specs](#copying-specs)). Hold Shift
+to select text with the mouse.
 
 Colors: green < warn ≤ yellow < crit ≤ red. Warn is 80% of the sensor's
 reported critical temp (or 70 °C if it reports none); crit is the reported
@@ -518,6 +519,18 @@ kernel measures over a 1 ms spin on that core when read: a deeply idle core
 can read low (an idle Intel P-core may show ~400 MHz) until it has work. The
 CPU's top clock is on the specs panel's CPU line ("up to …"); with Intel HWP
 it comes from the CPU itself (CPUID), as FreeBSD lists only the base clock.
+
+### Copying specs
+
+Click a line of the specs panel to copy it, as `CPU: Intel(R) Core(TM) Ultra 7
+270K Plus · 24 cores …`. From the keyboard, press **Tab** until the specs
+panel's border lights up, pick a line with **↑/↓** and press **Enter** or **y**;
+**Y** copies every line. The footer says it was copied and how. Oryn uses a
+clipboard tool when one is installed for the desktop (`wl-copy` on Wayland,
+`xclip` or `xsel` on X11, `pbcopy` on macOS), else it hands the text to the
+terminal (OSC 52), which kitty, foot, WezTerm, Alacritty, Konsole, iTerm2,
+Windows Terminal and most others put on the clipboard, also over SSH. In tmux
+that needs `set -g set-clipboard on`.
 
 The specs panel's **Desktop** line names your desktop environment or
 compositor with its version, e.g. `KDE Plasma 6.2.4 · Wayland` or
