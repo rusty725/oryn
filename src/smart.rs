@@ -88,6 +88,13 @@ fn smartctl_available() -> bool {
     crate::cmd::output_within(Command::new(smartctl_exe()).arg("--version"), RUN_TIMEOUT).is_some_and(|o| o.status.success())
 }
 
+/// SCSI Enclosure Services devices (FreeBSD's ses(4), e.g. a SATA
+/// controller's or backplane's enclosure processor): `smartctl --scan` lists
+/// them as root, but they are not drives and have no temperature to read.
+fn is_enclosure(path: &str) -> bool {
+    path.strip_prefix("/dev/ses").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// `smartctl --scan -j` -> [(path, type)]
 fn scan() -> Vec<(String, Option<String>)> {
     let Some(out) = crate::cmd::output_within(Command::new(smartctl_exe()).args(["--scan", "-j"]), RUN_TIMEOUT) else {
@@ -122,6 +129,7 @@ impl SmartPoller {
                 .filter(|(p, _)| {
                     !(cfg!(target_os = "freebsd") && (p.starts_with("/dev/nda") || p.starts_with("/dev/nvd")))
                 })
+                .filter(|(p, _)| !is_enclosure(p))
                 .map(|(p, k)| Disk::new(p, k))
                 .collect()
         } else {
@@ -443,7 +451,10 @@ fn reason(v: &Value) -> String {
         .filter_map(|m| m["string"].as_str())
         .collect();
     let all = msgs.join(" ").to_ascii_lowercase();
-    if all.contains("standby") || all.contains("sleep") {
+    // smartctl -n standby says "Device is in STANDBY mode" (or SLEEP); other
+    // messages can mention standby too (e.g. that the check isn't
+    // supported), and those drives are not asleep.
+    if all.contains("is in standby") || all.contains("is in sleep") {
         return "standby".into();
     }
     if all.contains("permission denied")
@@ -564,6 +575,25 @@ mod tests {
         assert_eq!(d.model.as_deref(), Some("WDC WD40EFRX-68N32N0"));
         assert_eq!(d.rotational, Some(true));
         assert!(d.note.is_none());
+    }
+
+    #[test]
+    fn enclosures_are_not_drives() {
+        assert!(is_enclosure("/dev/ses0") && is_enclosure("/dev/ses12"));
+        for p in ["/dev/ses", "/dev/sesx", "/dev/ada0", "/dev/sda", "/dev/pass2"] {
+            assert!(!is_enclosure(p), "{p}");
+        }
+    }
+
+    #[test]
+    fn standby_needs_smartctls_own_words() {
+        let mut d = Disk::new("/dev/da0".into(), Some("scsi".into()));
+        apply(
+            &mut d,
+            &json!({"smartctl": {"exit_status": 1, "messages": [
+                {"string": "Standby check is not supported for this device", "severity": "error"}]}}),
+        );
+        assert_ne!(d.note.as_deref(), Some("standby"));
     }
 
     #[test]
