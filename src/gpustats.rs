@@ -308,6 +308,7 @@ mod amd {
                 mem_mhz: h("freq2_input").map(|hz| (hz / 1e6) as f32),
                 vbios: self.vbios.clone(),
                 hist: Default::default(),
+                ..Default::default()
             }
         }
     }
