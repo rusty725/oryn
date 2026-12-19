@@ -739,6 +739,12 @@ and speed, and where it stops.
   GeForce cards don't expose hotspot or memory temperature through
   `nvidia-smi`. Crit is the card's own slowdown temperature.
 
+In the sensors list, **Crit** is the limit the sensor or device reports (an
+NVMe drive's threshold applies to all its sensors; SATA disks use 60 °C for
+HDDs and 70 °C for SSDs). A `~` in front (`~90.0°C`) means the sensor reports
+none, as with AMD's `amdtemp`/`k10temp` CPU sensors: Oryn then uses 90 °C for
+the colours and the "vs crit" bar.
+
 ### VRAM and hotspot temperature
 
 The GPU panel shows VRAM (memory) and hotspot temperatures wherever they

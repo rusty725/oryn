@@ -716,7 +716,8 @@ fn nvme_readings(ctrls: &[NvmeCtrl]) -> Vec<Reading> {
         // Temperature Sensor 1–8 at bytes 200–215; unimplemented ones read 0.
         for s in 0..8 {
             if let Some(t) = log.as_ref().and_then(|l| kelvin_at(l, 200 + 2 * s)) {
-                out.push(reading(format!("Sensor {}", s + 1), Some(t), None));
+                // The drive's threshold covers the whole drive, these too.
+                out.push(reading(format!("Sensor {}", s + 1), Some(t), c.critical));
             }
         }
     }

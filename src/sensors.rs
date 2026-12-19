@@ -207,6 +207,9 @@ pub mod linux {
                     Some(d) => format!("{chip}@{d}"),
                     None => dir_name.clone(),
                 };
+                // NVMe publishes a crit for the Composite (temp1) only; the
+                // drive's other sensors are bound by the same threshold.
+                let drive_crit = if chip == "nvme" { clean_crit(read_milli(&dir.join("temp1_crit"))) } else { None };
                 for n in idx {
                     let chan_label = read_trim(&dir.join(format!("temp{n}_label")));
                     let label = match chan_label {
@@ -223,7 +226,8 @@ pub mod linux {
                         kind,
                         input: dir.join(format!("temp{n}_input")),
                         critical: clean_crit(read_milli(&dir.join(format!("temp{n}_crit"))))
-                            .or(disk_crit),
+                            .or(disk_crit)
+                            .or(drive_crit),
                         cpu: is_cpu_name(&chip),
                     });
                 }

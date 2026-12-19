@@ -2894,7 +2894,9 @@ fn draw_table(f: &mut Frame, app: &mut App, area: Rect) {
                 None => ("n/a".to_string(), th.dim, " ".repeat(bar_w)),
             };
             let fmt_opt = |v: f32| if v.is_finite() { unit.fmt(v) } else { "—".into() };
-            let crit = s.critical.map(|c| unit.fmt(c)).unwrap_or_else(|| "—".into());
+            // "~90.0°C": the sensor reports no limit, so Oryn's default
+            // (which colours the row and the bar) is shown.
+            let crit = s.critical.map(|c| unit.fmt(c)).unwrap_or_else(|| format!("~{}", unit.fmt(DEFAULT_CRIT)));
             let trend = trend_arrow(&s.history, &th);
             Row::new(vec![
                 Cell::from(Line::from(vec![
