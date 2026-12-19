@@ -1,0 +1,20 @@
+# Applies the GPU settings saved in oryn (o, then s) at boot and runs fan
+# curves. Not enabled by default:
+#   sudo systemctl enable --now oryn-gpu
+# `systemctl reload oryn-gpu` re-reads the settings; stopping it gives the
+# fans back to the driver.
+
+[Unit]
+Description=Oryn GPU settings (power limit, clocks, fans)
+Documentation=man:oryn(1)
+After=systemd-modules-load.service nvidia-persistenced.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/oryn --gpu-daemon
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -382,6 +382,7 @@ reference.
 | s          | sort by name / hottest      |
 | r          | reset min/max and history   |
 | l, L       | log menu: **s** snapshot now, **r** record from … to … as CSV (see [Log](#log)) |
+| o          | GPU tuning: power limit, clocks, fans (see [GPU tuning](#gpu-tuning)) |
 | q, Esc     | quit                        |
 
 The mouse works too: the wheel scrolls and a click selects, in both the sensor
@@ -502,6 +503,64 @@ The footer shows `● REC until 18:30` (or `◷ REC 08:00–10:00` while waiting
 the start). Oryn has to keep running: quitting ends the recording, keeping
 what was written. **l** then **x** stops it early. Like the snapshot, the
 file is readable only by you.
+
+## GPU tuning
+
+**o** opens the GPU tuning window, in the spirit of
+[LACT](https://github.com/ilya-zlobintsev/LACT):
+
+```
+╭ GPU tuning: NVIDIA GeForce RTX 5080 ───────────────────────────────────╮
+│ Power limit        300 W            250-396 W, default 360 W, now 300 W │
+│ GPU clock offset   +150 MHz         -1000 to +1000 MHz, now +150        │
+│ GPU clock cap      none             180-3180 MHz                        │
+│ Memory offset      +0 MHz           -2000 to +6000 MHz, now +0          │
+│ Fans               curve            2 fans, 30-100 %                    │
+│   point 1          40 °C → 30 %                                         │
+│   ...                                                                   │
+╰─────────────────────────────────────────────────────────────────────────╯
+```
+
+↑/↓ pick a row, ←/→ change it (Shift: ten steps), **-**/**+** move a fan
+curve point's temperature, **d** puts a row back to the driver's default,
+**Enter** applies, **s** applies and keeps it for boot, **R** resets
+everything, **n** switches GPU, Esc closes. Every value is checked against
+the range the driver reports before it is sent. Changing anything needs root
+(`sudo oryn`); without it the window shows the values read-only.
+
+| | NVIDIA (Linux, FreeBSD) | AMD (Linux) | Intel (Linux) |
+|---|---|---|---|
+| Power limit | yes (NVML) | yes (`power1_cap`) | yes (`power1_max`) |
+| GPU clock | offset, and a clock cap | top clock (RDNA1–3) or offset (RDNA4) | – |
+| Memory clock | offset | top clock | – |
+| Fans | fixed speed or curve | the GPU's own 5-point curve (RDNA3+), else fixed speed or curve | – |
+
+NVIDIA goes through NVML (`libnvidia-ml.so.1`, part of the driver). AMD
+clocks need overdrive, which is off by default: boot with
+`amdgpu.ppfeaturemask=0xffffffff`. Raising clocks can make the GPU unstable;
+lowering the power limit or the clock cap is the safe direction.
+
+**Fans.** A fan curve or fixed speed set by software needs something that
+watches the temperature, so Oryn's window never runs one itself (if Oryn
+stopped, the fans would stay where it left them). That is the job of the GPU
+service below: the window saves the curve and tells the service. AMD RDNA3
+and newer run the curve in the GPU itself, so there it is set directly. The
+service goes to full speed 5 °C before the GPU's slowdown temperature and
+gives the fans back to the driver when it stops or loses the temperature.
+
+**At boot.** The driver forgets every setting at reboot. **s** saves them to
+`/etc/oryn/gpu.json` (FreeBSD: `/usr/local/etc/oryn/gpu.json`); the GPU
+service applies them at boot and runs fan curves. It is installed but off:
+
+```sh
+sudo systemctl enable --now oryn-gpu                       # Linux
+sudo sysrc oryn_gpu_enable=YES && sudo service oryn_gpu start   # FreeBSD
+```
+
+`oryn --gpu-status` lists what can be tuned and what is saved,
+`sudo oryn --gpu-apply` applies the saved settings once (without fan
+curves), and `sudo oryn --gpu-reset` puts everything back to the driver's
+defaults.
 
 ## Compact mode
 
@@ -774,7 +833,9 @@ listed first. Recognized CPU sources: `coretemp` (Intel), `k10temp` / `zenpower`
   bar are modelled on btop. Oryn is a separate program written from scratch in
   Rust and contains no btop code.
 - **[LACT](https://github.com/ilya-zlobintsev/LACT)** by Ilya Zlobintsev: the
-  NvAPI method for NVIDIA hotspot, memory and per-chip VRAM temperatures (MIT).
+  NvAPI method for NVIDIA hotspot, memory and per-chip VRAM temperatures (MIT),
+  and the idea for GPU tuning (Oryn's is written from NVIDIA's `nvml.h` and
+  the kernel's amdgpu documentation).
 - **[nvidia-gpu-sensors](https://github.com/philipl/nvidia-gpu-sensors)** by
   Philip Langdale: the RTX 50 hotspot register scan (MIT).
 - The color schemes are by their respective authors (Dracula, Nord, Catppuccin,

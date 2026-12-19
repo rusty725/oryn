@@ -51,7 +51,7 @@ jobs:
           VER=${{ steps.v.outputs.ver }}
           D=oryn-$VER-x86_64-linux
           mkdir -p "dist/$D"
-          cp target/release/oryn doc/oryn.1 README.md LICENSE THIRD_PARTY_NOTICES.md LICENSES-dependencies.txt "dist/$D/"
+          cp target/release/oryn doc/oryn.1 pkg/linux/oryn-gpu.service README.md LICENSE THIRD_PARTY_NOTICES.md LICENSES-dependencies.txt "dist/$D/"
           tar -C dist --owner=0 --group=0 -czf "dist/$D.tar.gz" "$D"
           cp target/deb/*.deb dist/
       - name: .rpm

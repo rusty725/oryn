@@ -49,12 +49,14 @@ cargo test --release --locked
 %install
 install -Dm0755 target/release/oryn %{buildroot}%{_bindir}/oryn
 install -Dm0644 doc/oryn.1 %{buildroot}%{_mandir}/man1/oryn.1
+install -Dm0644 pkg/linux/oryn-gpu.service %{buildroot}%{_prefix}/lib/systemd/system/oryn-gpu.service
 
 %files
 %license LICENSE THIRD_PARTY_NOTICES.md LICENSES-dependencies.txt
 %doc README.md
 %{_bindir}/oryn
 %{_mandir}/man1/oryn.1*
+%{_prefix}/lib/systemd/system/oryn-gpu.service
 
 %changelog
 * Fri Dec 18 2026 rusty725 <rusty725@users.noreply.github.com> - 0.1.14-1

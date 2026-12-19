@@ -23,6 +23,8 @@ python3 pkg/gen-dep-licenses.py "$(rustc -vV | sed -n 's/^host: //p')" "$OUT/LIC
 # Staged install tree under /usr/local, as ports do.
 install -d "$STAGE/usr/local/bin" "$STAGE/usr/local/share/man/man1" "$STAGE/usr/local/share/doc/$PKG"
 install -m 755 -s target/release/oryn "$STAGE/usr/local/bin/oryn"
+install -d "$STAGE/usr/local/etc/rc.d"
+install -m 755 pkg/freebsd/oryn_gpu "$STAGE/usr/local/etc/rc.d/oryn_gpu"
 gzip -9nc doc/oryn.1 > "$STAGE/usr/local/share/man/man1/oryn.1.gz"
 for f in README.md LICENSE THIRD_PARTY_NOTICES.md "$OUT/LICENSES-dependencies.txt"; do
   install -m 644 "$f" "$STAGE/usr/local/share/doc/$PKG/$(basename "$f")"
@@ -70,6 +72,7 @@ echo "built $OUT/$PKG-$VER-freebsd-$ARCH.pkg"
 mkdir -p "$TARDIR"
 install -m 755 "$STAGE/usr/local/bin/oryn" "$TARDIR/oryn"
 install -m 644 doc/oryn.1 "$TARDIR/oryn.1"
+install -m 755 pkg/freebsd/oryn_gpu "$TARDIR/oryn_gpu"
 install -m 644 pkg/freebsd/pkg-message "$TARDIR/INSTALL-FreeBSD.txt"
 for f in README.md LICENSE THIRD_PARTY_NOTICES.md "$OUT/LICENSES-dependencies.txt"; do
   install -m 644 "$f" "$TARDIR/$(basename "$f")"

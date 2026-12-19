@@ -48,5 +48,11 @@ adds readings.
    Device names use [0-9], not *: in sudoers a * in the arguments also
    matches spaces, so it would allow extra arguments.
 
+5. GPU tuning (power limit, clocks, fans): `o` in oryn, as root. To apply
+   the saved settings at boot and run fan curves:
+
+     sudo sysrc oryn_gpu_enable=YES
+     sudo service oryn_gpu start
+
 Check what was found:  oryn --list
 Manual:                man oryn

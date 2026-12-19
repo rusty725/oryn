@@ -16,6 +16,7 @@ cargo build --release --locked
 rm -rf "$ROOT"
 install -Dm755 target/release/oryn "$ROOT/usr/bin/oryn"
 install -Dm644 doc/oryn.1 "$ROOT/usr/share/man/man1/oryn.1"
+install -Dm644 pkg/linux/oryn-gpu.service "$ROOT/usr/lib/systemd/system/oryn-gpu.service"
 gzip -9n "$ROOT/usr/share/man/man1/oryn.1"
 DOC=$ROOT/usr/share/doc/$PKG
 install -Dm644 README.md "$DOC/README.md"

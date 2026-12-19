@@ -43,4 +43,5 @@ package() {
   install -Dm0644 -t "$pkgdir/usr/share/licenses/$pkgname/" LICENSE THIRD_PARTY_NOTICES.md LICENSES-dependencies.txt
   install -Dm0644 -t "$pkgdir/usr/share/doc/$pkgname/" README.md
   install -Dm0644 -t "$pkgdir/usr/share/man/man1/" doc/oryn.1
+  install -Dm0644 -t "$pkgdir/usr/lib/systemd/system/" pkg/linux/oryn-gpu.service
 }

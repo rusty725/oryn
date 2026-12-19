@@ -43,6 +43,10 @@ mod cmd;
 #[cfg(target_os = "freebsd")]
 mod freebsd;
 mod gpu;
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+mod gpuctl;
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+mod tuneui;
 mod gpustats;
 mod memprobe;
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
@@ -436,6 +440,9 @@ struct App {
     flash: Option<(String, bool, Instant)>,
     /// The `l` menu (snapshot or record), while open.
     log_ui: Option<LogUi>,
+    /// The `o` GPU tuning popup.
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    tune_ui: Option<tuneui::TuneUi>,
     /// A recording, from when it's set up until its end time.
     recording: Option<record::Recording>,
 }
@@ -505,6 +512,8 @@ impl App {
             specs_rect: Rect::default(),
             flash: None,
             log_ui: None,
+            #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+            tune_ui: None,
             recording: None,
         };
         app.topo = sysstats::cpu_topology(app.stats.cpu_cores.len());
@@ -1308,10 +1317,14 @@ fn main() -> io::Result<()> {
              --version       print the version\n\
              --compact       start in compact mode (temperatures only; `c` toggles)\n\
              --no-nvapi      don't use NVIDIA's NvAPI library for hotspot/VRAM temperatures\n\
+             --gpu-status    show the GPU power limit, clocks and fans that can be tuned\n\
+             --gpu-apply     apply the saved GPU settings once (root; for boot)\n\
+             --gpu-daemon    apply them and keep running fan curves (root; boot service)\n\
+             --gpu-reset     put every GPU back to the driver's defaults (root)\n\
              --panels <list> panels to show: sensors,history,cpu,mem,disks,net,proc,gpu,specs or all\n\n\
              KEYS: ↑/↓ select  c compact  1-9 toggle panel  v panel list  t themes  u °C/°F\n\
                    +/- rate  s sort sensors  p sort processes  n next network  r reset\n\
-                   l log: s snapshot now, r record from/to as CSV  q quit\n\
+                   l log: s snapshot now, r record from/to as CSV  o GPU tuning  q quit\n\
                    tab sensors/processes/specs · in specs: enter/y copy line, Y copy all\n\
                    (a double click on a specs line copies it)"
         );
@@ -1320,6 +1333,17 @@ fn main() -> io::Result<()> {
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     if args.iter().any(|a| a == "--no-nvapi") {
         nvapi::disable();
+    }
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    for (flag, run) in [
+        ("--gpu-status", gpuctl::print_status as fn() -> i32),
+        ("--gpu-apply", || gpuctl::apply_once(false)),
+        ("--gpu-reset", || gpuctl::apply_once(true)),
+        ("--gpu-daemon", gpuctl::daemon),
+    ] {
+        if args.iter().any(|a| a == flag) {
+            std::process::exit(run());
+        }
     }
     if args.iter().any(|a| a == "--gpu-info") {
         #[cfg(target_os = "linux")]
@@ -1612,6 +1636,10 @@ fn run(terminal: &mut DefaultTerminal, app: &mut App) -> io::Result<()> {
         if last.elapsed() >= app.interval {
             app.sample();
             app.record_tick();
+            #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+            if let Some(t) = app.tune_ui.as_mut() {
+                t.tick();
+            }
             last = Instant::now();
         }
         if terminate_requested() {
@@ -1642,6 +1670,13 @@ fn run(terminal: &mut DefaultTerminal, app: &mut App) -> io::Result<()> {
                 app.pv.prompt = None;
                 if app.log_ui.is_some() {
                     app.log_key(key);
+                    continue;
+                }
+                #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+                if let Some(t) = app.tune_ui.as_mut() {
+                    if !t.key(key) {
+                        app.tune_ui = None;
+                    }
                     continue;
                 }
                 if app.picker.is_some() {
@@ -1720,6 +1755,11 @@ fn run(terminal: &mut DefaultTerminal, app: &mut App) -> io::Result<()> {
                         }
                     }
                     KeyCode::Char('l' | 'L') => app.log_ui = Some(LogUi::Menu),
+                    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+                    KeyCode::Char('o') => match tuneui::TuneUi::open() {
+                        Ok(t) => app.tune_ui = Some(t),
+                        Err(e) => app.flash = Some((format!("GPU tuning: {e}"), true, Instant::now())),
+                    },
                     KeyCode::Char('r') => {
                         for s in &mut app.sensors {
                             s.min = f32::INFINITY;
@@ -2164,6 +2204,7 @@ fn draw(f: &mut Frame, app: &mut App) {
         if app.log_ui.is_some() {
             draw_log_menu(f, app);
         }
+        draw_tune(f, app);
         return;
     }
     let slots = layout(app, body);
@@ -2220,6 +2261,27 @@ fn draw(f: &mut Frame, app: &mut App) {
     if app.log_ui.is_some() {
         draw_log_menu(f, app);
     }
+    draw_tune(f, app);
+}
+
+/// The `o` popup (GPU tuning), if open.
+fn draw_tune(f: &mut Frame, app: &App) {
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    if let Some(t) = &app.tune_ui {
+        let th = app.th();
+        let (title, lines) = t.lines(&th);
+        let area = f.area();
+        let w = (lines.iter().map(|l| l.width()).max().unwrap_or(20).max(title.chars().count()) as u16 + 4).min(area.width);
+        let h = (lines.len() as u16 + 2).min(area.height);
+        let popup = Rect::new(area.x + (area.width - w) / 2, area.y + (area.height - h) / 2, w, h);
+        f.render_widget(Clear, popup);
+        f.render_widget(
+            Paragraph::new(lines).block(panel(&th, Line::from(title)).style(Style::new().bg(th.bg).fg(th.fg))),
+            popup,
+        );
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+    let _ = (f, app);
 }
 
 /// The `l` popup: snapshot or record, or the record form.
@@ -3536,3 +3598,4 @@ mod sensor_lifetime {
         assert!(app.table.selected().is_some_and(|i| i < app.order.len()));
     }
 }
+

@@ -1,0 +1,33 @@
+#!/bin/sh
+
+# PROVIDE: oryn_gpu
+# REQUIRE: LOGIN
+# KEYWORD: shutdown
+#
+# Applies the GPU settings saved in oryn (o, then s) at boot and runs fan
+# curves, as `oryn --gpu-daemon`. Off unless enabled in /etc/rc.conf:
+#
+#   oryn_gpu_enable="YES"
+#   oryn_gpu_log="/var/log/oryn-gpu.log"   (default)
+#
+# service oryn_gpu reload re-reads the settings; stopping it gives the fans
+# back to the driver.
+
+. /etc/rc.subr
+
+name=oryn_gpu
+rcvar=oryn_gpu_enable
+
+load_rc_config $name
+
+: ${oryn_gpu_enable:="NO"}
+: ${oryn_gpu_log:="/var/log/oryn-gpu.log"}
+
+pidfile="/var/run/${name}.pid"
+procname="/usr/local/bin/oryn"
+command="/usr/sbin/daemon"
+command_args="-f -p ${pidfile} -o ${oryn_gpu_log} ${procname} --gpu-daemon"
+extra_commands="reload"
+sig_reload="HUP"
+
+run_rc_command "$1"
