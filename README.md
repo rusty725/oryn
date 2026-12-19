@@ -36,6 +36,10 @@ you can show, hide and rearrange.
   SMART. Sleeping hard drives are never woken up just to read them (SMART
   queries use `-n standby`; on Linux, see the `drivetemp` caveat under
   [Hard drive temperatures](#hard-drive-hddssd-temperatures)).
+- **GPU tuning** (`o`): power limit, GPU and memory clock offsets or top
+  clocks, a clock cap and fans (fixed speed or a curve), for NVIDIA (Linux
+  and FreeBSD), AMD and Intel (Linux), checked against the driver's ranges and
+  optionally applied at boot. See [GPU tuning](#gpu-tuning).
 - **Processes:** btop-like list with search, start, terminate, kill and nice.
 - **Line graphs:** the CPU, GPU, network and temperature histories are drawn
   as box-drawing lines on a faint grid, one sample per column with the newest
@@ -168,6 +172,8 @@ tar xzf oryn-0.1.15-x86_64-linux.tar.gz
 cd oryn-0.1.15-x86_64-linux
 sudo install -Dm755 oryn /usr/local/bin/oryn
 sudo install -Dm644 oryn.1 /usr/local/share/man/man1/oryn.1
+# optional, for GPU settings at boot and fan curves (see GPU tuning):
+sed 's|/usr/bin/oryn|/usr/local/bin/oryn|' oryn-gpu.service | sudo tee /etc/systemd/system/oryn-gpu.service >/dev/null
 ```
 
 ### Any Linux distribution: from source
@@ -202,6 +208,7 @@ tar xzf oryn-0.1.15-amd64-freebsd.tar.gz
 cd oryn-0.1.15-amd64-freebsd
 sudo install -m 755 oryn /usr/local/bin/oryn
 sudo install -m 644 oryn.1 /usr/local/share/man/man1/oryn.1
+sudo install -m 755 oryn_gpu /usr/local/etc/rc.d/oryn_gpu   # optional, see GPU tuning
 ```
 
 To check a download, get `SHA256SUMS-freebsd` from the same release and
@@ -282,16 +289,22 @@ Remove it the same way it was installed:
 | `.deb` | `sudo apt remove oryn` |
 | `.rpm` on Fedora / RHEL | `sudo dnf remove oryn` |
 | `.rpm` on openSUSE | `sudo zypper remove oryn` |
-| `.tar.gz` | `sudo rm /usr/local/bin/oryn /usr/local/share/man/man1/oryn.1` |
+| `.tar.gz` | `sudo rm /usr/local/bin/oryn /usr/local/share/man/man1/oryn.1` (and `/etc/systemd/system/oryn-gpu.service` if you added it) |
 | from source | `sudo rm /usr/local/bin/oryn` |
 | `cargo install` | `cargo uninstall oryn` |
 | FreeBSD `.pkg` | `sudo pkg delete oryn` |
-| FreeBSD `.tar.gz` | `sudo rm /usr/local/bin/oryn /usr/local/share/man/man1/oryn.1` |
+| FreeBSD `.tar.gz` | `sudo rm /usr/local/bin/oryn /usr/local/share/man/man1/oryn.1` (and `/usr/local/etc/rc.d/oryn_gpu` if you added it) |
+
+If you turned on the GPU service, stop it first and put the GPUs back to
+their defaults: `sudo oryn --gpu-reset`, then
+`sudo systemctl disable --now oryn-gpu` (Linux) or
+`sudo service oryn_gpu stop && sudo sysrc -x oryn_gpu_enable` (FreeBSD).
 
 Packages don't touch your settings. To remove those too:
 
 ```sh
 rm -r ~/.config/oryn
+sudo rm -f /etc/oryn/gpu.json /usr/local/etc/oryn/gpu.json   # saved GPU settings
 sudo rm -f /etc/sudoers.d/oryn-smartctl   # only if you added the smartctl rule below
 sudo rm -f /usr/local/etc/sudoers.d/oryn  # FreeBSD, only if you added that rule
 ```
@@ -361,6 +374,7 @@ oryn --theme dracula       # pick a color scheme (oryn --themes lists all 100)
 oryn --panels sensors,cpu  # show only some panels (or all,-proc for all but one)
 oryn --compact             # start in compact mode
 oryn -i 500                # refresh every 500 ms (100–10000)
+oryn --gpu-status          # what the GPUs allow to tune, and the saved settings
 ```
 
 Press **v** to choose and arrange panels, **t** to pick a color scheme, **c**
