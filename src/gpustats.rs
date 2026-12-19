@@ -41,6 +41,15 @@ pub struct GpuView {
     /// NVIDIA's comes from nvidia-smi when the specs panel is filled in.
     pub vbios: Option<String>,
     pub hist: VecDeque<f32>,
+    /// "nv:<pci>", "amd:card0", "intel:card1": matches gpuctl's Caps::key.
+    pub key: String,
+    /// Tuning in effect (from gpuctl), when known.
+    pub gpc_offset: Option<i32>,
+    pub mem_offset: Option<i32>,
+    /// AMD: top memory clock.
+    pub mem_top: Option<u32>,
+    /// Clock cap (NVIDIA) or top clock (AMD): Some(None) = not capped.
+    pub clock_cap: Option<Option<u32>>,
 }
 
 #[derive(Default)]
@@ -96,6 +105,7 @@ impl GpuStats {
                         mem_mhz: g.mem_mhz,
                         vbios: None,
                         hist: VecDeque::new(),
+                        ..Default::default()
                     },
                 ));
             }
@@ -176,7 +186,13 @@ impl GpuStats {
             }
             g.hist = h.clone();
         }
-        self.gpus = list.into_iter().map(|(_, g)| g).collect();
+        self.gpus = list
+            .into_iter()
+            .map(|(k, mut g)| {
+                g.key = k;
+                g
+            })
+            .collect();
     }
 }
 

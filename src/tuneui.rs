@@ -25,6 +25,17 @@ enum Row {
     Curve(usize),
 }
 
+/// Settings as they are now (nothing saved): what's in effect, not defaults.
+fn current(c: &Caps) -> Tune {
+    let mut t = Tune::new(&c.pci, &c.name);
+    t.power_w = c.power.filter(|p| p.cur != p.default).map(|p| p.cur);
+    t.gpc_offset = c.gpc_offset.filter(|r| r.cur != 0).map(|r| r.cur);
+    t.mem_offset = c.mem_offset.filter(|r| r.cur != 0).map(|r| r.cur);
+    t.mem_max = c.mem_max.filter(|r| r.cur != r.default).map(|r| r.cur);
+    t.clock_cap = c.clock_now.flatten();
+    t
+}
+
 pub struct TuneUi {
     gpus: Vec<Box<dyn Backend>>,
     caps: Vec<Caps>,
@@ -34,6 +45,8 @@ pub struct TuneUi {
     /// Last result: text and whether it is an error.
     pub msg: Option<(String, bool)>,
     root: bool,
+    /// Counts sends, so the GPU panel can refresh after one.
+    pub applied: u32,
 }
 
 impl TuneUi {
@@ -46,19 +59,19 @@ impl TuneUi {
         let caps: Vec<Caps> = gpus.iter_mut().map(|g| g.caps()).collect();
         let tunes = caps
             .iter()
-            .map(|c| saved.iter().find(|t| t.pci == c.pci && (t.name.is_empty() || t.name == c.name)).cloned().unwrap_or_else(|| Tune::new(&c.pci, &c.name)))
+            .map(|c| saved.iter().find(|t| t.pci == c.pci && (t.name.is_empty() || t.name == c.name)).cloned().unwrap_or_else(|| current(c)))
             .collect();
         let root = crate::nvapi::is_root();
         let msg = (!root).then(|| ("read-only: start oryn with sudo to change these".to_string(), true));
-        Ok(TuneUi { gpus, caps, tunes, gpu: 0, row: 0, msg, root })
+        Ok(TuneUi { gpus, caps, tunes, gpu: 0, row: 0, msg, root, applied: 0 })
     }
 
     #[cfg(test)]
     fn with(gpus: Vec<Box<dyn Backend>>, root: bool) -> Self {
         let mut gpus = gpus;
         let caps: Vec<Caps> = gpus.iter_mut().map(|g| g.caps()).collect();
-        let tunes = caps.iter().map(|c| Tune::new(&c.pci, &c.name)).collect();
-        TuneUi { gpus, caps, tunes, gpu: 0, row: 0, msg: None, root }
+        let tunes = caps.iter().map(current).collect();
+        TuneUi { gpus, caps, tunes, gpu: 0, row: 0, msg: None, root, applied: 0 }
     }
 
     fn rows(&self) -> Vec<Row> {
@@ -246,6 +259,7 @@ impl TuneUi {
         }
         self.msg = Some((text, bad));
         self.caps[i] = self.gpus[i].caps();
+        self.applied += 1;
     }
 
     /// Back to the driver's defaults (and not at boot either).
@@ -299,14 +313,36 @@ impl TuneUi {
             c.name,
             if self.gpus.len() > 1 { format!(" ({}/{}, n next)", self.gpu + 1, self.gpus.len()) } else { String::new() }
         );
-        let row_line = |sel: bool, label: String, val: String, note: String| {
+        // A row: label, the value (with ◀ ▶ when selected: ←→ change it),
+        // then the range with the default and the value in effect lit.
+        let hi_def = Style::new().fg(th.ok).bold();
+        let hi_now = Style::new().fg(th.accent).bold();
+        let row_line = |sel: bool, label: String, val: String, note: Vec<Span<'static>>| {
             let st = if sel { Style::new().fg(th.fg).bg(th.sel_bg).bold() } else { Style::new().fg(th.fg) };
-            Line::from(vec![
+            let arrow = Style::new().fg(th.accent).bold();
+            let mut v = vec![
                 Span::styled(format!(" {label:<18}"), if sel { Style::new().fg(th.accent).bold() } else { Style::new().fg(th.fg) }),
-                Span::styled(format!(" {val:<16}"), st),
-                Span::styled(format!(" {note}"), dim),
-            ])
+                Span::styled(if sel { " ◀" } else { "  " }, arrow),
+                Span::styled(format!(" {val:^16} "), st),
+                Span::styled(if sel { "▶ " } else { "  " }, arrow),
+            ];
+            v.extend(note);
+            Line::from(v)
         };
+        // "250-396 W · default 360 W · now 250 W"
+        let note = |range: String, default: Option<String>, now: Option<String>| -> Vec<Span<'static>> {
+            let mut v = vec![Span::styled(range, dim)];
+            if let Some(d) = default {
+                v.push(Span::styled(" · default ", dim));
+                v.push(Span::styled(d, hi_def));
+            }
+            if let Some(n) = now {
+                v.push(Span::styled(" · now ", dim));
+                v.push(Span::styled(n, hi_now));
+            }
+            v
+        };
+        let plain = |t: &str| vec![Span::styled(t.to_string(), dim)];
         let def = |is_def: bool| if is_def { " (default)" } else { "" };
         for (k, r) in self.rows().iter().enumerate() {
             let sel = k == self.row;
@@ -314,20 +350,20 @@ impl TuneUi {
                 Row::Power => {
                     let p = c.power.unwrap_or_default();
                     let v = t.power_w.unwrap_or(p.default);
-                    row_line(sel, "Power limit".into(), format!("{v} W{}", def(t.power_w.is_none())), format!("{}-{} W, default {} W, now {} W", p.min, p.max, p.default, p.cur))
+                    row_line(sel, "Power limit".into(), format!("{v} W{}", def(t.power_w.is_none())), note(format!("{}-{} W", p.min, p.max), Some(format!("{} W", p.default)), Some(format!("{} W", p.cur))))
                 }
                 Row::GpcOffset => {
                     let o = c.gpc_offset.unwrap_or_default();
-                    row_line(sel, "GPU clock offset".into(), format!("{:+} MHz", t.gpc_offset.unwrap_or(0)), format!("{:+} to {:+} MHz, now {:+}", o.min, o.max, o.cur))
+                    row_line(sel, "GPU clock offset".into(), format!("{:+} MHz", t.gpc_offset.unwrap_or(0)), note(format!("{:+} to {:+} MHz", o.min, o.max), Some("+0".into()), Some(format!("{:+}", o.cur))))
                 }
                 Row::MemOffset => {
                     let o = c.mem_offset.unwrap_or_default();
-                    row_line(sel, "Memory offset".into(), format!("{:+} MHz", t.mem_offset.unwrap_or(0)), format!("{:+} to {:+} MHz, now {:+}", o.min, o.max, o.cur))
+                    row_line(sel, "Memory offset".into(), format!("{:+} MHz", t.mem_offset.unwrap_or(0)), note(format!("{:+} to {:+} MHz", o.min, o.max), Some("+0".into()), Some(format!("{:+}", o.cur))))
                 }
                 Row::MemMax => {
                     let m = c.mem_max.unwrap_or_default();
                     let v = t.mem_max.unwrap_or(m.default);
-                    row_line(sel, "Memory clock top".into(), format!("{v} MHz{}", def(t.mem_max.is_none())), format!("{}-{} MHz, now {}", m.min, m.max, m.cur))
+                    row_line(sel, "Memory clock top".into(), format!("{v} MHz{}", def(t.mem_max.is_none())), note(format!("{}-{} MHz", m.min, m.max), Some(format!("{} MHz", m.default)), Some(format!("{} MHz", m.cur))))
                 }
                 Row::ClockCap => {
                     let (lo, hi) = c.clock.unwrap_or_default();
@@ -336,7 +372,8 @@ impl TuneUi {
                         Some(v) => format!("{v} MHz"),
                         None => "none".into(),
                     };
-                    row_line(sel, label.into(), v, format!("{lo}-{hi} MHz"))
+                    let now = c.clock_now.map(|n| n.map_or("none".into(), |n| format!("{n} MHz")));
+                    row_line(sel, label.into(), v, note(format!("{lo}-{hi} MHz"), Some("none".into()), now))
                 }
                 Row::FanMode => {
                     let v = match &t.fan {
@@ -344,19 +381,19 @@ impl TuneUi {
                         Fan::Fixed(_) => "fixed",
                         Fan::Curve(_) => "curve",
                     };
-                    let note = match c.hw_curve {
+                    let n = match c.hw_curve {
                         Some(_) => "run by the GPU itself".to_string(),
                         None => format!("{} fan{}, {}-{} %", c.fans, if c.fans == 1 { "" } else { "s" }, c.fan_range.0, c.fan_range.1),
                     };
-                    row_line(sel, "Fans".into(), v.into(), note)
+                    row_line(sel, "Fans".into(), v.into(), note(n, Some("automatic".into()), None))
                 }
                 Row::FanFixed => {
                     let p = if let Fan::Fixed(p) = t.fan { p } else { 0 };
-                    row_line(sel, "  speed".into(), format!("{p} %"), String::new())
+                    row_line(sel, "  speed".into(), format!("{p} %"), Vec::new())
                 }
                 Row::Curve(i) => {
                     let (tc, p) = if let Fan::Curve(pts) = &t.fan { pts[i] } else { (0, 0) };
-                    row_line(sel, format!("  point {}", i + 1), format!("{tc} °C → {p} %"), if sel { "←→ %, -/+ °C".into() } else { String::new() })
+                    row_line(sel, format!("  point {}", i + 1), format!("{tc} °C → {p} %"), if sel { plain("←→ %, -/+ °C") } else { Vec::new() })
                 }
             };
             lines.push(l);
@@ -370,7 +407,7 @@ impl TuneUi {
         if let Some((m, bad)) = &self.msg {
             lines.push(Line::styled(format!(" {m}"), Style::new().fg(if *bad { th.warn } else { th.ok })));
         }
-        lines.push(Line::styled(" ↑↓ row · ←→ change (Shift ×10) · d default · Enter apply", dim));
+        lines.push(Line::styled(" ↑↓ row · ◀ ←→ ▶ set the value (Shift ×10) · d default · Enter apply", dim));
         lines.push(Line::styled(" s apply + keep at boot · R reset all · Esc close", dim));
         (title, lines)
     }
@@ -449,6 +486,13 @@ mod tests {
         assert_eq!(pts[0], (54, 40));
         // Esc closes.
         assert!(!u.key(key(KeyCode::Esc)));
+    }
+
+    #[test]
+    fn opens_with_what_is_in_effect() {
+        let c = Caps { power: Some(gpuctl::Range { min: 250, max: 396, cur: 250, default: 360 }), clock_now: Some(Some(2600)), ..Default::default() };
+        let t = current(&c);
+        assert_eq!((t.power_w, t.clock_cap, t.gpc_offset), (Some(250), Some(2600), None));
     }
 
     #[test]

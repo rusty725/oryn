@@ -443,6 +443,9 @@ struct App {
     /// The `o` GPU tuning popup.
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     tune_ui: Option<tuneui::TuneUi>,
+    /// Tuning in effect, shown in the GPU panel.
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    gpu_live: gpuctl::Live,
     /// A recording, from when it's set up until its end time.
     recording: Option<record::Recording>,
 }
@@ -514,6 +517,8 @@ impl App {
             log_ui: None,
             #[cfg(any(target_os = "linux", target_os = "freebsd"))]
             tune_ui: None,
+            #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+            gpu_live: gpuctl::Live::default(),
             recording: None,
         };
         app.topo = sysstats::cpu_topology(app.stats.cpu_cores.len());
@@ -532,6 +537,11 @@ impl App {
         // power too. Cheap: NVIDIA data comes from the running nvidia-smi,
         // AMD's from a few sysfs files.
         self.gpu.refresh();
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        if self.show[P_GPU] && !self.compact && !sysstats::is_demo() && !self.gpu.gpus.is_empty() {
+            self.gpu_live.refresh(false);
+            self.gpu_live.fill(&mut self.gpu.gpus);
+        }
         if sysstats::is_demo() {
             // Believable figures that follow CPU load.
             self.cpu_power.simulate(38.0 + self.stats.cpu_total * 1.6);
@@ -1674,8 +1684,14 @@ fn run(terminal: &mut DefaultTerminal, app: &mut App) -> io::Result<()> {
                 }
                 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
                 if let Some(t) = app.tune_ui.as_mut() {
+                    let before = t.applied;
                     if !t.key(key) {
                         app.tune_ui = None;
+                    }
+                    // Show what was just applied in the GPU panel straight away.
+                    if app.tune_ui.as_ref().is_none_or(|t| t.applied != before) {
+                        app.gpu_live.refresh(true);
+                        app.gpu_live.fill(&mut app.gpu.gpus);
                     }
                     continue;
                 }
@@ -2397,7 +2413,7 @@ fn draw_footer(f: &mut Frame, app: &App, footer: Rect, th: &Theme) {
     };
     // Key hints, in display order, each with a priority (lower = kept longer)
     // so narrow terminals drop the least important ones instead of cutting off.
-    let hints: [(&str, &str, u8); 14] = [
+    let hints: [(&str, &str, u8); 15] = [
         ("tab", tab_to, 3),
         ("↑↓", "select", 4),
         ("1-9", "panels", 1),
@@ -2411,6 +2427,7 @@ fn draw_footer(f: &mut Frame, app: &App, footer: Rect, th: &Theme) {
         ("n", "net", 9),
         ("c", "compact", 1),
         ("l", "log", 6),
+        ("o", "gpu", 6),
         ("q", "quit", 0),
     ];
     let width = |h: &(&str, &str, u8)| h.0.chars().count() + 2 + h.1.len() + 3;
@@ -2434,10 +2451,10 @@ fn draw_footer(f: &mut Frame, app: &App, footer: Rect, th: &Theme) {
     let mut budget = footer.width as usize - th.name.len().min(footer.width as usize);
     budget = budget.saturating_sub(flash.as_ref().map_or(0, |f| f.width()));
     budget = budget.saturating_sub(rec.as_ref().map_or(0, |r| r.width()));
-    let mut keep = [false; 14];
+    let mut keep = [false; 15];
     let mut by_prio: Vec<usize> = (0..hints.len()).collect();
     by_prio.sort_by_key(|&i| hints[i].2);
-    let take = |keep: &mut [bool; 14], budget: &mut usize, max_prio: u8| {
+    let take = |keep: &mut [bool; 15], budget: &mut usize, max_prio: u8| {
         for &i in &by_prio {
             if !keep[i] && hints[i].2 <= max_prio && useful(hints[i].0) && width(&hints[i]) <= *budget {
                 *budget -= width(&hints[i]);
@@ -3598,4 +3615,5 @@ mod sensor_lifetime {
         assert!(app.table.selected().is_some_and(|i| i < app.order.len()));
     }
 }
+
 

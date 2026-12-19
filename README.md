@@ -557,6 +557,11 @@ sudo systemctl enable --now oryn-gpu                       # Linux
 sudo sysrc oryn_gpu_enable=YES && sudo service oryn_gpu start   # FreeBSD
 ```
 
+The GPU panel shows the tuning in effect next to the clocks: `Core offset`,
+`Mem offset` and `Cap` on NVIDIA (`Mem top` and `Core top` on AMD). NVIDIA
+has no way to read a clock cap back, so `Cap` is what Oryn set, or the saved
+value while the GPU service runs (`—` when unknown).
+
 `oryn --gpu-status` lists what can be tuned and what is saved,
 `sudo oryn --gpu-apply` applies the saved settings once (without fan
 curves), and `sudo oryn --gpu-reset` puts everything back to the driver's

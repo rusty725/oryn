@@ -229,6 +229,25 @@ pub fn save_config(tunes: &[Tune]) -> Result<std::path::PathBuf, String> {
 
 // ---------------------------------------------------------------- backends --
 
+/// Clock caps set by this process, per PCI address (NVIDIA can't read them back).
+static CAPS_SET: std::sync::Mutex<Vec<(String, Option<u32>)>> = std::sync::Mutex::new(Vec::new());
+
+fn note_cap(pci: &str, cap: Option<u32>) {
+    let mut v = CAPS_SET.lock().unwrap_or_else(|e| e.into_inner());
+    v.retain(|(p, _)| p != pci);
+    v.push((pci.to_string(), cap));
+}
+
+/// The cap in effect as far as oryn knows: set here, else the saved one when
+/// the GPU service runs (it applied it).
+fn known_cap(pci: &str) -> Option<Option<u32>> {
+    if let Some((_, c)) = CAPS_SET.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(p, _)| p == pci) {
+        return Some(*c);
+    }
+    daemon_pid()?;
+    Some(load_config().ok()?.into_iter().find(|t| t.pci == pci).and_then(|t| t.clock_cap))
+}
+
 /// A [min, max] range with the current and default values.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Range<T> {
@@ -260,6 +279,8 @@ pub fn resample(curve: &[(i32, u32)], hw: &HwCurve) -> Vec<(i32, u32)> {
 /// What a GPU lets us change, read fresh.
 #[derive(Clone, Debug, Default)]
 pub struct Caps {
+    /// Same key as the GPU panel's (gpustats): "nv:<pci>", "amd:card0".
+    pub key: String,
     pub pci: String,
     pub name: String,
     /// Board power limit, W.
@@ -272,6 +293,9 @@ pub struct Caps {
     pub mem_max: Option<Range<u32>>,
     /// Lowest and highest GPU clock (MHz) a cap can be set between.
     pub clock: Option<(u32, u32)>,
+    /// The cap in effect: Some(None) = none, None = unknown (NVIDIA has no
+    /// call to read it back, so it's what oryn set or saved).
+    pub clock_now: Option<Option<u32>>,
     /// The GPU runs a fan curve itself (AMD RDNA3+): points, °C and % ranges.
     pub hw_curve: Option<HwCurve>,
     /// Number of fans and the settable speed range (%).
@@ -691,8 +715,14 @@ fn nv_clocks(g: &mut NvGpu, c: &Caps, t: &Tune) -> Vec<Result<String, String>> {
         out.push(Err("memory clock maximum: AMD only (NVIDIA uses an offset)".into()));
     }
     match (c.clock, t.clock_cap) {
-        (Some(r), Some(cap)) => out.push(within("GPU clock cap", cap, r, " MHz").and_then(|v| g.lock(Some(v)).map(|_| format!("GPU clock capped at {v} MHz")))),
-        (Some(_), None) => out.push(g.lock(None).map(|_| "GPU clock not capped".into())),
+        (Some(r), Some(cap)) => out.push(within("GPU clock cap", cap, r, " MHz").and_then(|v| g.lock(Some(v)).map(|_| {
+            note_cap(&c.pci, Some(v));
+            format!("GPU clock capped at {v} MHz")
+        }))),
+        (Some(_), None) => out.push(g.lock(None).map(|_| {
+            note_cap(&c.pci, None);
+            "GPU clock not capped".into()
+        })),
         (None, Some(_)) => out.push(Err("GPU clock cap: not supported on this GPU".into())),
         (None, None) => {}
     }
@@ -701,7 +731,8 @@ fn nv_clocks(g: &mut NvGpu, c: &Caps, t: &Tune) -> Vec<Result<String, String>> {
 
 impl Backend for NvGpu {
     fn caps(&mut self) -> Caps {
-        let mut c = Caps { pci: self.pci(), name: self.name(), ..Default::default() };
+        let pci = self.pci();
+        let mut c = Caps { key: format!("nv:{pci}"), clock_now: known_cap(&pci), pci, name: self.name(), ..Default::default() };
         let (mut cur, mut lo, mut hi, mut def) = (0u32, 0u32, 0u32, 0u32);
         if call!(self, power_get(&mut cur)).is_ok()
             && call!(self, power_range(&mut lo, &mut hi)).is_ok()
@@ -860,6 +891,8 @@ pub fn parse_fan_curve(text: &str) -> Option<HwCurve> {
 /// An AMD (amdgpu) or Intel (i915/xe) card on Linux, through sysfs.
 #[cfg(target_os = "linux")]
 pub struct SysfsGpu {
+    /// "card0".
+    card: String,
     pub pci: String,
     pub name: String,
     amd: bool,
@@ -905,7 +938,7 @@ impl SysfsGpu {
                 let hwmon = std::fs::read_dir(dev.join("hwmon")).ok().and_then(|mut r| r.find_map(|e| e.ok())).map(|e| e.path());
                 let pci = std::fs::canonicalize(&dev).ok()?.file_name()?.to_string_lossy().into_owned();
                 let name = namer.pci_name(&dev).unwrap_or_else(|| if amd { "AMD GPU" } else { "Intel GPU" }.into());
-                let mut g = SysfsGpu { pci, name, amd, dev, hwmon, od_boot: None };
+                let mut g = SysfsGpu { card: card.clone(), pci, name, amd, dev, hwmon, od_boot: None };
                 g.od_boot = g.od();
                 Some(g)
             })
@@ -960,7 +993,8 @@ impl SysfsGpu {
 #[cfg(target_os = "linux")]
 impl Backend for SysfsGpu {
     fn caps(&mut self) -> Caps {
-        let mut c = Caps { pci: self.pci.clone(), name: self.name.clone(), ..Default::default() };
+        let key = format!("{}:{}", if self.amd { "amd" } else { "intel" }, self.card);
+        let mut c = Caps { key, pci: self.pci.clone(), name: self.name.clone(), ..Default::default() };
         let w = |uw: i64| ((uw.max(0) as u64 + 500_000) / 1_000_000) as u32;
         let (file, min, max, def) = if self.amd {
             ("power1_cap", "power1_cap_min", "power1_cap_max", "power1_cap_default")
@@ -981,6 +1015,8 @@ impl Backend for SysfsGpu {
         if let Some(od) = self.od() {
             let boot = self.od_boot.clone().unwrap_or_default();
             c.clock = od.sclk_max.map(|r| (r.min, r.max));
+            // AMD reads its top clock back: "capped" when below the boot value.
+            c.clock_now = od.sclk_max.map(|r| (Some(r.cur) != boot.sclk_max.map(|b| b.default)).then_some(r.cur));
             c.gpc_offset = od.sclk_offset;
             c.mem_max = od.mclk_max.map(|r| Range { default: boot.mclk_max.map_or(r.cur, |b| b.default), ..r });
         }
@@ -1115,6 +1151,37 @@ impl Backend for SysfsGpu {
                 }
                 write_sys(&f, "c\n")
             }
+        }
+    }
+}
+
+/// The tuning in effect, for the GPU panel: GPUs opened once, read every 5 s.
+#[derive(Default)]
+pub struct Live {
+    gpus: Option<Vec<Box<dyn Backend>>>,
+    caps: Vec<Caps>,
+    next: Option<std::time::Instant>,
+}
+
+impl Live {
+    pub fn refresh(&mut self, force: bool) {
+        let now = Instant::now();
+        if !force && self.next.is_some_and(|n| now < n) {
+            return;
+        }
+        self.next = Some(now + Duration::from_secs(5));
+        let gpus = self.gpus.get_or_insert_with(|| backends().0);
+        self.caps = gpus.iter_mut().map(|g| g.caps()).collect();
+    }
+
+    /// Fill the GPU panel's tuning fields.
+    pub fn fill(&self, views: &mut [crate::gpustats::GpuView]) {
+        for v in views.iter_mut() {
+            let Some(c) = self.caps.iter().find(|c| c.key.eq_ignore_ascii_case(&v.key)) else { continue };
+            v.gpc_offset = c.gpc_offset.map(|r| r.cur);
+            v.mem_offset = c.mem_offset.map(|r| r.cur);
+            v.mem_top = c.mem_max.map(|r| r.cur);
+            v.clock_cap = if c.clock.is_some() { c.clock_now } else { None };
         }
     }
 }
@@ -1474,6 +1541,8 @@ mod tests {
                 mem_offset: None,
                 mem_max: None,
                 clock: Some((210, 3000)),
+                clock_now: None,
+                key: "nv:p".into(),
                 hw_curve: None,
                 fans: 2,
                 fan_range: (30, 100),

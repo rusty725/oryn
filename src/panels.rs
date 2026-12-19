@@ -964,6 +964,22 @@ fn draw_one_gpu(f: &mut Frame, area: Rect, g: &crate::gpustats::GpuView, show_na
     if let Some(mhz) = g.mem_mhz {
         add("Mem", format!("{mhz:.0} MHz"), v);
     }
+    // Tuning in effect (o): offsets, cap / top clocks.
+    if let Some(o) = g.gpc_offset {
+        add("Core offset", format!("{o:+} MHz"), v);
+    }
+    if let Some(o) = g.mem_offset {
+        add("Mem offset", format!("{o:+} MHz"), v);
+    }
+    if let Some(m) = g.mem_top {
+        add("Mem top", format!("{m} MHz"), v);
+    }
+    match g.clock_cap {
+        Some(Some(c)) => add(if g.nvidia { "Cap" } else { "Core top" }, format!("{c} MHz"), v),
+        Some(None) => add(if g.nvidia { "Cap" } else { "Core top" }, "none".into(), v),
+        None if g.gpc_offset.is_some() && g.nvidia => add("Cap", "—".into(), d),
+        None => {}
+    }
     // When NVIDIA's VRAM/hotspot aren't readable, say where to find out why
     // (Linux only: elsewhere there's no NvAPI to explain).
     if cfg!(target_os = "linux")
