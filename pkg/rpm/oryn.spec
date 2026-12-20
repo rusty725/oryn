@@ -8,7 +8,7 @@
 %global _docdir_fmt %{name}
 
 Name:           oryn
-Version:        0.1.15
+Version:        0.1.16
 Release:        1%{?dist}
 Summary:        Terminal hardware monitor with every temperature sensor
 
@@ -59,6 +59,10 @@ install -Dm0644 pkg/linux/oryn-gpu.service %{buildroot}%{_prefix}/lib/systemd/sy
 %{_prefix}/lib/systemd/system/oryn-gpu.service
 
 %changelog
+* Sun Dec 20 2026 rusty725 <rusty725@users.noreply.github.com> - 0.1.16-1
+- FreeBSD: hybrid Intel CPUs (P-cores with SMT, E-cores without): every
+  core now has its own id, so the CPU panel shows all core temperatures
+
 * Fri Dec 18 2026 rusty725 <rusty725@users.noreply.github.com> - 0.1.15-1
 - GPU tuning (o): power limit, GPU/memory clock offsets or top clocks,
   clock cap and fans (fixed or curve); NVIDIA via NVML, AMD and Intel via
