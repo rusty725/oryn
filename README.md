@@ -9,13 +9,13 @@ critical limit, min/max, trend and history graph. Around it sit btop-style
 panels for CPU, GPU, memory, disks, network, processes and system specs, which
 you can show, hide and rearrange.
 
-![Oryn on CachyOS Linux with a Ryzen 9 9950X3D and an RTX 5080](docs/screenshot.png)
+![Oryn 0.1.16 on CachyOS Linux in the Tokyo Night Moon color scheme, on a laptop with a Core i7-1360P](docs/screenshot.png)
 
-<sub>Screenshot: `sudo oryn` on CachyOS Linux in the Tokyo Night scheme (Ryzen 9 9950X3D, RTX 5080, DDR5, NVMe, SATA SSDs and HDDs), real sensors.</sub>
+<sub>Screenshot: `sudo oryn` 0.1.16 on CachyOS Linux in the Tokyo Night Moon scheme (laptop: Core i7-1360P with P- and E-cores, Iris Xe, LPDDR5, NVMe, Wi-Fi, battery), real sensors.</sub>
 
-![Oryn 0.1.15 on FreeBSD 15.2 in the Oceanic Next color scheme, with a Ryzen 9 9950X3D and an RTX 5080](docs/screenshot-freebsd.png)
+![Oryn 0.1.16 on FreeBSD 15.2 in the Oceanic Next color scheme, with a Ryzen 9 9950X3D and an RTX 5080](docs/screenshot-freebsd.png)
 
-<sub>Screenshot: `sudo oryn` 0.1.15 on FreeBSD 15.2 in the Oceanic Next scheme (Ryzen 9 9950X3D, RTX 5080, DDR5, NVMe and SATA drives), real sensors.</sub>
+<sub>Screenshot: `sudo oryn` 0.1.16 on FreeBSD 15.2 in the Oceanic Next scheme (Ryzen 9 9950X3D, RTX 5080, DDR5, NVMe and SATA drives), real sensors.</sub>
 
 ## Features
 
