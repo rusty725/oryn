@@ -255,11 +255,12 @@ fn parse_topology(xml: &str, n: usize) -> Vec<CpuTopo> {
             core += 1;
         }
     }
-    // No SMT: every logical CPU is its own core.
-    if out.iter().all(|t| t.core_id.is_none()) {
-        for (i, t) in out.iter_mut().enumerate() {
-            t.core_id = Some(i as u32);
-        }
+    // A CPU in no THREAD group is a core of its own: all of them without SMT,
+    // and on hybrid CPUs (Intel P-cores with SMT, E-cores without) the
+    // E-cores. Number them after the SMT cores so the ids stay unique.
+    for t in out.iter_mut().filter(|t| t.core_id.is_none()) {
+        t.core_id = Some(core);
+        core += 1;
     }
     out
 }
@@ -1393,6 +1394,32 @@ mod tests {
         for f in core_freqs_mhz(n) {
             assert!((100..=10_000).contains(&f), "{f} MHz");
         }
+    }
+
+    #[test]
+    fn topology_hybrid_e_cores_get_their_own_core() {
+        // Core Ultra 7 155H as FreeBSD 15.2 reports it: P-cores with SMT
+        // (0/1 ... 6/7, 18/19, 20/21), 8/9 sharing an L2 without the THREAD
+        // flag, and two clusters of E-cores (10-13, 14-17).
+        let th = |c: &str| format!("<group level=\"3\" cache-level=\"2\"><cpu count=\"2\" mask=\"0\">{c}</cpu><flags><flag name=\"THREAD\">THREAD group</flag></flags></group>");
+        let plain = |c: &str| format!("<group level=\"3\" cache-level=\"2\"><cpu count=\"2\" mask=\"0\">{c}</cpu></group>");
+        let xml = format!(
+            "<groups><group level=\"1\" cache-level=\"3\"><cpu count=\"22\" mask=\"0\">{}</cpu><children>{}{}{}{}{}{}{}{}{}</children></group></groups>",
+            (0..22).map(|i| i.to_string()).collect::<Vec<_>>().join(", "),
+            th("0, 1"), th("2, 3"), th("4, 5"), th("6, 7"), plain("8, 9"),
+            plain("10, 11, 12, 13"), plain("14, 15, 16, 17"), th("18, 19"), th("20, 21"),
+        );
+        let t = parse_topology(&xml, 22);
+        let ids: Vec<u32> = t.iter().map(|c| c.core_id.expect("every CPU has a core")).collect();
+        // SMT siblings share a core; every other CPU is its own core.
+        assert_eq!(ids[0], ids[1]);
+        assert_eq!(ids[18], ids[19]);
+        let mut solo: Vec<u32> = (8..18).map(|i| ids[i]).collect();
+        solo.sort_unstable();
+        solo.dedup();
+        assert_eq!(solo.len(), 10);
+        let smt: Vec<u32> = [0, 2, 4, 6, 18, 20].iter().map(|&i| ids[i]).collect();
+        assert!(solo.iter().all(|c| !smt.contains(c)));
     }
 
     #[test]
