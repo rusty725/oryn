@@ -1,4 +1,4 @@
-.TH ORYN 1 "December 2026" "oryn 0.1.17" "User Commands"
+.TH ORYN 1 "December 2026" "oryn 0.1.18" "User Commands"
 .SH NAME
 oryn \- terminal hardware monitor with every temperature sensor
 .SH SYNOPSIS
@@ -45,6 +45,12 @@ On FreeBSD: what the AMD GPU driver reports.
 .TP
 .B \-\-ram\-info
 Explain what was read for RAM names and speed, and where it stopped.
+.TP
+.B \-\-report
+Collect what's needed to find out why something is missing (Oryn's readings,
+drivers, permissions, kernel messages) in one text file in /tmp, to attach to
+a bug report. Running programs, network addresses and serial numbers are left
+out; user, host and home directory names are replaced. Nothing is sent.
 .TP
 .B \-\-no\-nvapi
 Don't load NVIDIA's NvAPI library.

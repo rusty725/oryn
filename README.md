@@ -103,17 +103,17 @@ you can show, hide and rearrange.
 
 The [releases](https://github.com/rusty725/oryn/releases) have
 ready-made packages for x86_64 (64-bit Intel/AMD): the Linux and FreeBSD
-ones below are from [v0.1.17](https://github.com/rusty725/oryn/releases/tag/v0.1.17).
+ones below are from [v0.1.18](https://github.com/rusty725/oryn/releases/tag/v0.1.18).
 On other machines (aarch64…), [build from source](#any-linux-distribution-from-source).
 
 | Package | For |
 |---------|-----|
-| `oryn-0.1.17-1-x86_64.pkg.tar.zst` | Arch Linux, CachyOS, EndeavourOS, Manjaro |
-| `oryn_0.1.17-1_amd64.deb` | Debian 12+, Ubuntu 22.04+, Linux Mint, Pop!_OS |
-| `oryn-0.1.17-1.x86_64.rpm` | Fedora, RHEL / Rocky / Alma 9+, openSUSE |
-| `oryn-0.1.17-x86_64-linux.tar.gz` | any other x86_64 Linux with glibc 2.34+ |
-| `oryn-0.1.17-freebsd-amd64.pkg` | FreeBSD 15 (amd64), installed with `pkg` |
-| `oryn-0.1.17-amd64-freebsd.tar.gz` | FreeBSD 15 (amd64): binary, man page and instructions |
+| `oryn-0.1.18-1-x86_64.pkg.tar.zst` | Arch Linux, CachyOS, EndeavourOS, Manjaro |
+| `oryn_0.1.18-1_amd64.deb` | Debian 12+, Ubuntu 22.04+, Linux Mint, Pop!_OS |
+| `oryn-0.1.18-1.x86_64.rpm` | Fedora, RHEL / Rocky / Alma 9+, openSUSE |
+| `oryn-0.1.18-x86_64-linux.tar.gz` | any other x86_64 Linux with glibc 2.34+ |
+| `oryn-0.1.18-freebsd-amd64.pkg` | FreeBSD 15 (amd64), installed with `pkg` |
+| `oryn-0.1.18-amd64-freebsd.tar.gz` | FreeBSD 15 (amd64): binary, man page and instructions |
 
 Each package installs the `oryn` command and its man page (`man oryn`).
 The commands below download the file into the current folder and install
@@ -123,8 +123,8 @@ run `sha256sum -c --ignore-missing SHA256SUMS`.
 ### Arch Linux, CachyOS, Manjaro
 
 ```sh
-curl -LO https://github.com/rusty725/oryn/releases/download/v0.1.17/oryn-0.1.17-1-x86_64.pkg.tar.zst
-sudo pacman -U oryn-0.1.17-1-x86_64.pkg.tar.zst
+curl -LO https://github.com/rusty725/oryn/releases/download/v0.1.18/oryn-0.1.18-1-x86_64.pkg.tar.zst
+sudo pacman -U oryn-0.1.18-1-x86_64.pkg.tar.zst
 sudo pacman -S --needed --asdeps smartmontools hwdata   # optional extras
 ```
 
@@ -140,8 +140,8 @@ makepkg -si
 ### Debian, Ubuntu, Linux Mint, Pop!_OS
 
 ```sh
-curl -LO https://github.com/rusty725/oryn/releases/download/v0.1.17/oryn_0.1.17-1_amd64.deb
-sudo apt install ./oryn_0.1.17-1_amd64.deb
+curl -LO https://github.com/rusty725/oryn/releases/download/v0.1.18/oryn_0.1.18-1_amd64.deb
+sudo apt install ./oryn_0.1.18-1_amd64.deb
 sudo apt install smartmontools          # optional extra
 ```
 
@@ -151,8 +151,8 @@ in its repositories instead of the file.
 ### Fedora, RHEL, Rocky, AlmaLinux
 
 ```sh
-curl -LO https://github.com/rusty725/oryn/releases/download/v0.1.17/oryn-0.1.17-1.x86_64.rpm
-sudo dnf install ./oryn-0.1.17-1.x86_64.rpm
+curl -LO https://github.com/rusty725/oryn/releases/download/v0.1.18/oryn-0.1.18-1.x86_64.rpm
+sudo dnf install ./oryn-0.1.18-1.x86_64.rpm
 ```
 
 `dnf` also installs the recommended `smartmontools` and `hwdata`.
@@ -160,8 +160,8 @@ sudo dnf install ./oryn-0.1.17-1.x86_64.rpm
 ### openSUSE
 
 ```sh
-curl -LO https://github.com/rusty725/oryn/releases/download/v0.1.17/oryn-0.1.17-1.x86_64.rpm
-sudo zypper install --allow-unsigned-rpm ./oryn-0.1.17-1.x86_64.rpm
+curl -LO https://github.com/rusty725/oryn/releases/download/v0.1.18/oryn-0.1.18-1.x86_64.rpm
+sudo zypper install --allow-unsigned-rpm ./oryn-0.1.18-1.x86_64.rpm
 ```
 
 ### Any other Linux: the .tar.gz
@@ -170,9 +170,9 @@ A plain binary plus the man page, for distributions without a package
 above. Needs glibc 2.34 or newer (`ldd --version` shows yours).
 
 ```sh
-curl -LO https://github.com/rusty725/oryn/releases/download/v0.1.17/oryn-0.1.17-x86_64-linux.tar.gz
-tar xzf oryn-0.1.17-x86_64-linux.tar.gz
-cd oryn-0.1.17-x86_64-linux
+curl -LO https://github.com/rusty725/oryn/releases/download/v0.1.18/oryn-0.1.18-x86_64-linux.tar.gz
+tar xzf oryn-0.1.18-x86_64-linux.tar.gz
+cd oryn-0.1.18-x86_64-linux
 sudo install -Dm755 oryn /usr/local/bin/oryn
 sudo install -Dm644 oryn.1 /usr/local/share/man/man1/oryn.1
 # optional, for GPU settings at boot and fan curves (see GPU tuning):
@@ -199,16 +199,16 @@ cargo install --locked --git https://github.com/rusty725/oryn
 Built on FreeBSD 15.1-RELEASE (amd64). With the package:
 
 ```sh
-fetch https://github.com/rusty725/oryn/releases/download/v0.1.17/oryn-0.1.17-freebsd-amd64.pkg
-sudo pkg add ./oryn-0.1.17-freebsd-amd64.pkg
+fetch https://github.com/rusty725/oryn/releases/download/v0.1.18/oryn-0.1.18-freebsd-amd64.pkg
+sudo pkg add ./oryn-0.1.18-freebsd-amd64.pkg
 ```
 
 Or with the .tar.gz:
 
 ```sh
-fetch https://github.com/rusty725/oryn/releases/download/v0.1.17/oryn-0.1.17-amd64-freebsd.tar.gz
-tar xzf oryn-0.1.17-amd64-freebsd.tar.gz
-cd oryn-0.1.17-amd64-freebsd
+fetch https://github.com/rusty725/oryn/releases/download/v0.1.18/oryn-0.1.18-amd64-freebsd.tar.gz
+tar xzf oryn-0.1.18-amd64-freebsd.tar.gz
+cd oryn-0.1.18-amd64-freebsd
 sudo install -m 755 oryn /usr/local/bin/oryn
 sudo install -m 644 oryn.1 /usr/local/share/man/man1/oryn.1
 sudo install -m 755 oryn_gpu /usr/local/etc/rc.d/oryn_gpu   # optional, see GPU tuning
@@ -366,6 +366,7 @@ these disks every 5 minutes, and stops asking for the rest of the run if
 oryn --list       # every sensor with its value, then exit
 oryn --gpu-info   # why NVIDIA hotspot / VRAM temperatures are or aren't available
                   # (FreeBSD: what the AMD driver reports)
+oryn --report     # all of this and more in one text file, for a bug report
 oryn --demo       # simulated sensors, to try the interface anywhere
 oryn --mem-probe  # check which part of Oryn, if any, keeps memory (about a minute, no UI)
 ```
@@ -521,6 +522,23 @@ The footer shows `● REC until 18:30` (or `◷ REC 08:00–10:00` while waiting
 the start). Oryn has to keep running: quitting ends the recording, keeping
 what was written. **l** then **x** stops it early. Like the snapshot, the
 file is readable only by you.
+
+## Reporting a problem
+
+```sh
+oryn --report
+```
+
+writes one text file (`/tmp/oryn-report-<date>-<time>.txt`) with what is needed
+to find the cause: Oryn's readings, the graphics cards and their drivers,
+access to `/dev/dri`, the helper programs and the kernel's messages about
+graphics and sensors. It starts with hints, such as a driver that isn't loaded
+or a missing permission. Run it the way you normally start Oryn (without `sudo`
+if you don't use it), read it, and attach it to an
+[issue](https://github.com/rusty725/oryn/issues).
+
+Running programs, network addresses and serial numbers are left out, and your
+user, host and home directory names are replaced. Nothing is sent anywhere.
 
 ## GPU tuning
 

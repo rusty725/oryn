@@ -64,6 +64,7 @@ mod screenshot;
 mod sensors;
 mod smart;
 mod specs;
+mod support;
 mod sysstats;
 mod themes;
 use sensors::{DemoSource, Reading, Source};
@@ -1325,6 +1326,7 @@ fn main() -> io::Result<()> {
              --themes        list the available color schemes\n\
              --gpu-info      explain which GPU temperatures (VRAM, hotspot) can be read\n\
              --ram-info      explain what was read for RAM names and speed\n\
+             --report        collect what's needed for a bug report in one text file\n\
              --mem-probe     check which part of Oryn, if any, keeps memory (no UI, ~1 min)\n\
              --version       print the version\n\
              --compact       start in compact mode (temperatures only; `c` toggles)\n\
@@ -1374,6 +1376,9 @@ fn main() -> io::Result<()> {
         #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
         println!("--ram-info is Linux and FreeBSD only.");
         return Ok(());
+    }
+    if args.iter().any(|a| a == "--report") {
+        std::process::exit(support::report());
     }
     if args.iter().any(|a| a == "-V" || a == "--version") {
         println!("oryn {}", env!("CARGO_PKG_VERSION"));

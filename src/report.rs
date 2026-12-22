@@ -15,21 +15,27 @@ use crate::{cpu_temps, power, App, Sensor, PANELS, P_CPU, P_DISKS, P_GPU, P_MEM,
 
 /// Write the log and return where it went.
 pub fn save(app: &App) -> io::Result<PathBuf> {
-    let now = chrono::Local::now();
+    write_new("oryn", "log", &render(app, &chrono::Local::now()))
+}
+
+/// Write `text` to a new `<name>-<date>-<time>.<ext>` in the temporary
+/// directory and return where it is.
+pub fn write_new(name: &str, ext: &str, text: &str) -> io::Result<PathBuf> {
     #[cfg(unix)]
     let dir = PathBuf::from("/tmp");
     #[cfg(not(unix))]
     let dir = std::env::temp_dir();
-    write_in(&dir, &now.format("%Y%m%d-%H%M%S").to_string(), &render(app, &now))
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+    write_in(&dir, &format!("{name}-{stamp}"), ext, text)
 }
 
-/// Create `oryn-<stamp>.log` in `dir` (`-2`, `-3`… if pressed twice in a
+/// Create `<stem>.<ext>` (`oryn-<stamp>.log`) in `dir` (`-2`, `-3`… if pressed twice in a
 /// second). `create_new` never follows or overwrites an existing file, so a
 /// link planted in the shared /tmp can't redirect the write. Readable by
 /// its owner only: process command lines can hold things like tokens.
-fn write_in(dir: &Path, stamp: &str, text: &str) -> io::Result<PathBuf> {
+fn write_in(dir: &Path, stem: &str, ext: &str, text: &str) -> io::Result<PathBuf> {
     for n in 1.. {
-        let name = if n == 1 { format!("oryn-{stamp}.log") } else { format!("oryn-{stamp}-{n}.log") };
+        let name = if n == 1 { format!("{stem}.{ext}") } else { format!("{stem}-{n}.{ext}") };
         let path = dir.join(name);
         let mut opts = std::fs::OpenOptions::new();
         opts.write(true).create_new(true);
@@ -327,8 +333,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("oryn-report-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let a = write_in(&dir, "20261017-164503", "one").unwrap();
-        let b = write_in(&dir, "20261017-164503", "two").unwrap();
+        let a = write_in(&dir, "oryn-20261017-164503", "log", "one").unwrap();
+        let b = write_in(&dir, "oryn-20261017-164503", "log", "two").unwrap();
         assert_eq!(a.file_name().unwrap(), "oryn-20261017-164503.log");
         assert_eq!(b.file_name().unwrap(), "oryn-20261017-164503-2.log");
         assert_eq!(std::fs::read_to_string(&a).unwrap(), "one");
