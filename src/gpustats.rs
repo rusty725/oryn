@@ -4,6 +4,7 @@
 //!   (see gpu.rs), so no extra process is started.
 //! * AMD: straight from sysfs (`/sys/class/drm/cardN/device`): gpu_busy_percent,
 //!   mem_info_vram_*, and the card's hwmon for power, fan, clocks, temperature.
+//!   FreeBSD has no sysfs; there the driver is asked directly (amddrm.rs).
 //! * Intel: clock and awake time from the `xe` / `i915` sysfs files (see `intel`).
 
 use std::collections::{HashMap, VecDeque};
@@ -72,6 +73,8 @@ pub struct GpuStats {
     nv_regs: Option<crate::freebsd::NvRegs>,
     #[cfg(target_os = "linux")]
     amd: Option<Vec<amd::Card>>,
+    #[cfg(target_os = "freebsd")]
+    amd: Option<Vec<crate::amddrm::Card>>,
     #[cfg(target_os = "linux")]
     intel: Option<Vec<intel::Card>>,
 }
@@ -173,6 +176,11 @@ impl GpuStats {
                     None => g.hotspot_note = regs.note,
                 }
             }
+        }
+
+        #[cfg(target_os = "freebsd")]
+        for c in self.amd.get_or_insert_with(|| crate::amddrm::find().0).iter() {
+            list.push((c.key(), c.read()));
         }
 
         // Keep a usage history per GPU across refreshes.

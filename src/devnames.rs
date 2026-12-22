@@ -664,6 +664,12 @@ fn lookup_pci(db: &str, vendor: u16, device: u16) -> Option<(String, String)> {
     None
 }
 
+/// A GPU's display name from a pci.ids database.
+#[cfg(target_os = "freebsd")]
+pub fn pci_gpu_name(db: &str, vendor: u16, device: u16) -> Option<String> {
+    lookup_pci(db, vendor, device).map(|(v, d)| pci_display(&v, &d, true))
+}
+
 fn bracket(s: &str) -> Option<&str> {
     let a = s.rfind('[')?;
     let b = s[a..].find(']')? + a;

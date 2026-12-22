@@ -37,6 +37,8 @@ use ratatui::{
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 #[cfg_attr(target_os = "freebsd", allow(dead_code))]
 mod devnames;
+#[cfg(target_os = "freebsd")]
+mod amddrm;
 mod battery;
 mod clipboard;
 mod cmd;
@@ -1358,8 +1360,10 @@ fn main() -> io::Result<()> {
     if args.iter().any(|a| a == "--gpu-info") {
         #[cfg(target_os = "linux")]
         print!("{}", gpustats::gpu_info_report());
-        #[cfg(not(target_os = "linux"))]
-        println!("--gpu-info is Linux-only.");
+        #[cfg(target_os = "freebsd")]
+        print!("{}", amddrm::report());
+        #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+        println!("--gpu-info is only for Linux and FreeBSD.");
         return Ok(());
     }
     if args.iter().any(|a| a == "--ram-info") {
@@ -1558,6 +1562,10 @@ fn real_source(interval: Duration) -> Option<Box<dyn Source>> {
     let mut extras: Vec<Box<dyn Source>> = Vec::new();
     if let Some(d) = disks {
         extras.push(Box::new(d));
+    }
+    #[cfg(target_os = "freebsd")]
+    if let Some(a) = amddrm::AmdSource::new() {
+        extras.push(Box::new(a));
     }
     // NVIDIA's own driver doesn't use hwmon; AMD/Intel/nouveau GPUs come from sysfs.
     if let Some(g) = gpu::NvidiaPoller::new(interval) {

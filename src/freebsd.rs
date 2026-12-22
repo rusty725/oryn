@@ -1359,6 +1359,17 @@ fn nvidia_gpus() -> Vec<(PciSel, u16)> {
         .collect()
 }
 
+/// The PCI vendor of each display controller (vgapci).
+pub fn display_vendors() -> Vec<u16> {
+    (0..16)
+        .filter_map(|n| {
+            let pnp = sysctl_str(&format!("dev.vgapci.{n}.%pnpinfo"))?;
+            let v = pnp.split_whitespace().find_map(|w| w.strip_prefix("vendor=0x"))?;
+            u16::from_str_radix(v, 16).ok()
+        })
+        .collect()
+}
+
 /// From "vendor=0x10de device=0x2c02 …" and "… dbsf=pci0:1:0:0 …".
 fn parse_vgapci(pnp: &str, loc: &str) -> Option<(PciSel, u16)> {
     let field = |s: &str, key: &str| s.split_whitespace().find_map(|w| w.strip_prefix(key)).map(str::to_string);

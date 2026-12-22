@@ -28,7 +28,8 @@ you can show, hide and rearrange.
   graph.
 - **GPU:** NVIDIA (temperature, hotspot, per-chip VRAM temperatures on GDDR6X
   and GDDR7 cards, usage, VRAM, power, fan, clocks), AMD Radeon (edge,
-  junction, memory temperature and the same load figures) and Intel (`xe` or
+  junction, memory temperature and the same load figures; on FreeBSD the edge
+  temperature, usage, VRAM, power and clocks) and Intel (`xe` or
   `i915`: clock speed, usage as the share of time the GPU was awake, and for
   integrated GPUs, which have no sensor of their own, the CPU package
   temperature).
@@ -64,7 +65,9 @@ you can show, hide and rearrange.
   narrow sudoers rule under [FreeBSD](#freebsd)). NVIDIA GPUs work with the
   `nvidia-driver` package; their hotspot and VRAM temperatures (RTX 30
   GDDR6X and newer) are read from the GPU's registers through a read-only
-  mapping of BAR0, which needs root (`--no-nvapi` turns it off). Build
+  mapping of BAR0, which needs root (`--no-nvapi` turns it off). AMD GPUs
+  need the `amdgpu` driver from `drm-kmod` and access to `/dev/dri` (root, or
+  the `video` group); `oryn --gpu-info` shows what the driver answers. Build
   with `pkg install rust` or rustup.
 - A terminal with UTF-8, 80×24 or larger (150 columns or wider for the
   two-column layout). 24-bit color is recommended.
@@ -362,6 +365,7 @@ these disks every 5 minutes, and stops asking for the rest of the run if
 ```sh
 oryn --list       # every sensor with its value, then exit
 oryn --gpu-info   # why NVIDIA hotspot / VRAM temperatures are or aren't available
+                  # (FreeBSD: what the AMD driver reports)
 oryn --demo       # simulated sensors, to try the interface anywhere
 oryn --mem-probe  # check which part of Oryn, if any, keeps memory (about a minute, no UI)
 ```
