@@ -8,7 +8,7 @@
 %global _docdir_fmt %{name}
 
 Name:           oryn
-Version:        0.1.18
+Version:        0.1.19
 Release:        1%{?dist}
 Summary:        Terminal hardware monitor with every temperature sensor
 
@@ -59,6 +59,12 @@ install -Dm0644 pkg/linux/oryn-gpu.service %{buildroot}%{_prefix}/lib/systemd/sy
 %{_prefix}/lib/systemd/system/oryn-gpu.service
 
 %changelog
+* Fri Dec 25 2026 rusty725 <rusty725@users.noreply.github.com> - 0.1.19-1
+- Colored keys in every popup and prompt; GPU tuning says when a setting
+  isn't kept after a reboot
+- FreeBSD: lower top clock for AMD graphics cards
+- First Ryzen APUs: GPU temperature labelled as shared with the CPU
+
 * Tue Dec 22 2026 rusty725 <rusty725@users.noreply.github.com> - 0.1.18-1
 - oryn --report: one text file with what is needed to troubleshoot a problem
 

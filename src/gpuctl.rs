@@ -3,6 +3,7 @@
 //! * NVIDIA (Linux and FreeBSD): NVML (`libnvidia-ml.so.1`, shipped with the
 //!   driver), loaded at run time. Signatures and structure layouts follow
 //!   NVIDIA's `nvml.h` (API version 13).
+//! * AMD (FreeBSD): a lower top GPU clock, see `amddrm::AmdTune`.
 //! * AMD and Intel (Linux): the card's hwmon power cap (`power1_cap` on
 //!   amdgpu, `power1_max` on i915/xe). Clocks and fans are NVIDIA-only for now.
 //!
@@ -304,11 +305,18 @@ pub struct Caps {
     pub temp: Option<i32>,
     /// Temperature at which the GPU starts slowing itself down.
     pub slowdown: Option<i32>,
+    /// Power draw now, W (only where there is no power limit to set).
+    pub watts: Option<u32>,
+    /// Why something isn't adjustable, and what to do; may have line breaks.
+    pub note: Option<String>,
 }
 
 pub trait Backend {
     fn caps(&mut self) -> Caps;
     fn temp(&mut self) -> Option<i32>;
+    fn watts(&mut self) -> Option<u32> {
+        None
+    }
     fn set_power(&mut self, w: u32) -> Result<(), String>;
     /// Clock offsets, caps and maximums from `t` (None = driver default),
     /// checked against `c`. One line per change.
@@ -322,7 +330,7 @@ pub trait Backend {
 }
 
 /// Check a value against its range before sending it.
-fn within<T: PartialOrd + std::fmt::Display + Copy>(what: &str, v: T, r: (T, T), unit: &str) -> Result<T, String> {
+pub fn within<T: PartialOrd + std::fmt::Display + Copy>(what: &str, v: T, r: (T, T), unit: &str) -> Result<T, String> {
     if v < r.0 || v > r.1 {
         Err(format!("{what} {v}{unit} is outside {}-{}{unit}", r.0, r.1))
     } else {
@@ -802,8 +810,8 @@ pub struct AmdOd {
     pub mclk_max: Option<Range<u32>>,
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-fn mhz(s: &str) -> Option<i64> {
+#[cfg_attr(not(any(target_os = "linux", target_os = "freebsd")), allow(dead_code))]
+pub fn mhz(s: &str) -> Option<i64> {
     s.trim().trim_end_matches(|c: char| c.is_ascii_alphabetic()).trim().parse().ok()
 }
 
@@ -1194,6 +1202,13 @@ pub fn backends() -> (Vec<Box<dyn Backend>>, Vec<String>) {
         Ok(nv) => out.extend(nv.gpus().into_iter().map(|g| Box::new(g) as Box<dyn Backend>)),
         Err(e) => notes.push(e),
     }
+    #[cfg(target_os = "freebsd")]
+    {
+        let (gpus, note) = crate::amddrm::AmdTune::all();
+        out.extend(gpus.into_iter().map(|g| Box::new(g) as Box<dyn Backend>));
+        // First: the window shows only one note, and this is the useful one.
+        note.into_iter().for_each(|n| notes.insert(0, n));
+    }
     #[cfg(target_os = "linux")]
     out.extend(SysfsGpu::all().into_iter().map(|g| Box::new(g) as Box<dyn Backend>));
     (out, notes)
@@ -1218,7 +1233,10 @@ fn fmt_caps(c: &Caps) -> String {
         .ok();
     }
     match c.clock {
-        Some((lo, hi)) => writeln!(s, "  GPU clock cap    settable {lo}-{hi} MHz"),
+        Some((lo, hi)) => {
+            let now = c.clock_now.map(|n| n.map_or(", now none".into(), |n| format!(", now {n} MHz"))).unwrap_or_default();
+            writeln!(s, "  GPU clock cap    settable {lo}-{hi} MHz{now}")
+        }
         None => writeln!(s, "  GPU clock cap    {na}"),
     }
     .ok();
@@ -1234,6 +1252,12 @@ fn fmt_caps(c: &Caps) -> String {
     }
     if let Some(t) = c.temp {
         writeln!(s, "  temperature      {t} °C{}", c.slowdown.map(|x| format!(" (slows down at {x} °C)")).unwrap_or_default()).ok();
+    }
+    if let Some(w) = c.watts {
+        writeln!(s, "  power now        {w} W").ok();
+    }
+    for l in c.note.iter().flat_map(|n| n.lines()) {
+        writeln!(s, "  {l}").ok();
     }
     s
 }
@@ -1548,6 +1572,7 @@ mod tests {
                 fan_range: (30, 100),
                 temp: self.temp,
                 slowdown: Some(90),
+                ..Default::default()
             }
         }
         fn temp(&mut self) -> Option<i32> {

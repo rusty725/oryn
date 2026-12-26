@@ -2319,20 +2319,25 @@ fn draw_log_menu(f: &mut Frame, app: &App) {
     let area = f.area();
     let key = Style::new().fg(th.accent).bold();
     let dim = Style::new().fg(th.dim);
+    let close = themes::close_color(&th);
     let mut lines: Vec<Line> = Vec::new();
     let title;
     match app.log_ui.as_ref() {
         Some(LogUi::Menu) => {
             title = " Log ";
-            lines.push(Line::from(vec![Span::styled(" s ", key), Span::raw(" snapshot: everything shown, now")]));
-            lines.push(Line::from(vec![Span::styled(" r ", key), Span::raw(" record from … to … (CSV)")]));
+            let item = |k: &str, what: &str, color: Color| {
+                let [badge, _] = themes::key_badge(k, "", color, &th);
+                Line::from(vec![Span::raw(" "), badge, Span::raw(format!(" {what}"))])
+            };
+            lines.push(item("s", "snapshot: everything shown, now", th.ok));
+            lines.push(Line::default());
+            lines.push(item("r", "record from … to … (CSV)", th.ok));
             if let Some(r) = &app.recording {
-                lines.push(Line::from(vec![
-                    Span::styled(" x ", key),
-                    Span::raw(format!(" stop the recording ({} rows so far)", r.rows)),
-                ]));
+                lines.push(Line::default());
+                lines.push(item("x", &format!("stop the recording ({} rows so far)", r.rows), th.crit));
             }
-            lines.push(Line::styled(" Esc cancel", dim));
+            lines.push(Line::default());
+            lines.push(item("Esc", "cancel", close));
         }
         Some(LogUi::Form { field, vals, slot, err }) => {
             title = " Record to CSV ";
@@ -2384,7 +2389,14 @@ fn draw_log_menu(f: &mut Frame, app: &App) {
                 Some(e) => Line::styled(format!(" {e}"), Style::new().fg(th.crit)),
                 None => Line::styled(" Oryn must keep running while it records", dim),
             });
-            lines.push(Line::styled(" Tab box · ←→ digit · ↑↓ change · Enter start · Esc", dim));
+            lines.push(Line::default());
+            let mut keys = vec![Span::raw(" ")];
+            for (k, what) in [("Tab", "box"), ("←→", "digit"), ("↑↓", "change")] {
+                keys.extend(themes::key_badge(k, what, themes::move_color(&th), &th));
+            }
+            keys.extend(themes::key_badge("Enter", "start", th.ok, &th));
+            keys.extend(themes::key_badge("Esc", "cancel", close, &th));
+            lines.push(Line::from(keys));
         }
         None => return,
     }
@@ -2638,7 +2650,7 @@ fn draw_view_menu(f: &mut Frame, app: &mut App) {
     let th = app.th();
     let area = f.area();
     let w = 84.min(area.width);
-    let h = (PANELS.len() as u16 + 2).min(area.height);
+    let h = (PANELS.len() as u16 + 4).min(area.height);
     let popup = Rect::new(area.x + (area.width - w) / 2, area.y + (area.height - h) / 2, w, h);
     let items: Vec<ListItem> = app
         .lay
@@ -2657,22 +2669,19 @@ fn draw_view_menu(f: &mut Frame, app: &mut App) {
             ]))
         })
         .collect();
+    let mut keys = vec![Span::raw(" ")];
+    keys.extend(themes::key_badge("Space", "show/hide", th.ok, &th));
+    keys.extend(themes::key_badge("Ctrl+Shift+↑/↓", "move", themes::move_color(&th), &th));
+    keys.extend(themes::key_badge("←/→", "column", themes::move_color(&th), &th));
+    keys.extend(themes::key_badge("d", "default", th.crit, &th));
+    keys.extend(themes::key_badge("Esc", "close", themes::close_color(&th), &th));
     let mode = if app.lay.is_default() { "default layout (auto-balanced)" } else { "custom layout" };
     let list = List::new(items)
         .style(Style::new().bg(th.bg).fg(th.fg))
         .highlight_style(Style::new().bg(th.sel_bg))
-        .highlight_symbol("▶ ")
-        .block(
-            panel(&th, Line::from(format!(" Panels · {mode} ")))
-                .title_bottom(
-                    Line::from(" Space show/hide · Ctrl+Shift+↑/↓ move · ←/→ column · d default · Esc close ")
-                        .style(Style::new().fg(th.dim)),
-                )
-                .style(Style::new().bg(th.bg)),
-        );
-    f.render_widget(Clear, popup);
-    let state = app.view.as_mut().unwrap();
-    f.render_stateful_widget(list, popup, state);
+        .highlight_symbol("▶ ");
+    let block = panel(&th, Line::from(format!(" Panels · {mode} "))).style(Style::new().bg(th.bg));
+    draw_list_popup(f, popup, block, list, keys, app.view.as_mut().unwrap());
 }
 
 /// A rounded, theme-colored block.
@@ -2683,11 +2692,22 @@ fn panel<'a>(th: &Theme, title: Line<'a>) -> Block<'a> {
         .title(title.style(Style::new().fg(th.accent).bold()))
 }
 
+/// A list popup with its keys on their own line, an empty one above it, so
+/// the badges touch neither the list nor the border.
+fn draw_list_popup(f: &mut Frame, popup: Rect, block: Block, list: List, keys: Vec<Span>, state: &mut ListState) {
+    let inner = block.inner(popup);
+    f.render_widget(Clear, popup);
+    f.render_widget(block, popup);
+    let [rows, _, foot] = Layout::vertical([Constraint::Fill(1), Constraint::Length(1), Constraint::Length(1)]).areas(inner);
+    f.render_stateful_widget(list, rows, state);
+    f.render_widget(Paragraph::new(Line::from(keys)), foot);
+}
+
 fn draw_picker(f: &mut Frame, app: &mut App) {
     let th = app.th();
     let area = f.area();
     let w = 42.min(area.width);
-    let h = (THEMES.len() as u16 + 2).min(area.height);
+    let h = (THEMES.len() as u16 + 4).min(area.height);
     let popup = Rect::new(
         area.x + (area.width - w) / 2,
         area.y + (area.height - h) / 2,
@@ -2710,18 +2730,16 @@ fn draw_picker(f: &mut Frame, app: &mut App) {
             ]))
         })
         .collect();
+    let mut keys = vec![Span::raw(" ")];
+    keys.extend(themes::key_badge("↑↓", "preview", themes::move_color(&th), &th));
+    keys.extend(themes::key_badge("Enter", "keep", th.ok, &th));
+    keys.extend(themes::key_badge("Esc", "cancel", themes::close_color(&th), &th));
     let list = List::new(items)
         .style(Style::new().bg(th.bg).fg(th.fg))
         .highlight_style(Style::new().bg(th.sel_bg).bold())
-        .highlight_symbol("▶ ")
-        .block(
-            panel(&th, Line::from(format!(" Color scheme {}/{} ", app.theme + 1, THEMES.len())))
-                .title_bottom(Line::from(" ↑↓ preview · Enter keep · Esc cancel ").style(Style::new().fg(th.dim)))
-                .style(Style::new().bg(th.bg)),
-        );
-    f.render_widget(Clear, popup);
-    let (_, state) = app.picker.as_mut().unwrap();
-    f.render_stateful_widget(list, popup, state);
+        .highlight_symbol("▶ ");
+    let block = panel(&th, Line::from(format!(" Color scheme {}/{} ", app.theme + 1, THEMES.len()))).style(Style::new().bg(th.bg));
+    draw_list_popup(f, popup, block, list, keys, &mut app.picker.as_mut().unwrap().1);
 }
 
 fn draw_header(f: &mut Frame, app: &App, area: Rect) {
@@ -3226,6 +3244,7 @@ mod render_fuzz {
         KeyEvent::new(c, KeyModifiers::NONE)
     }
 
+
     #[test]
     fn tab_goes_round_sensors_processes_specs() {
         let mut a = app();
@@ -3484,12 +3503,68 @@ mod render_fuzz {
         let mut t = Terminal::new(TestBackend::new(120, 40)).unwrap();
         t.draw(|f| draw(f, &mut a)).unwrap();
         let text: String = t.backend().buffer().content().iter().map(|c| c.symbol()).collect();
-        assert!(text.contains("Space show/hide · Ctrl+Shift+↑/↓ move · ←/→ column · d default · Esc close"), "{text}");
+        assert!(text.contains("Space show/hide  Ctrl+Shift+↑/↓ move  ←/→ column  d default  Esc close"), "{text}");
 
         // Ctrl+Shift+↓ moves the highlighted panel down one place.
         let first = a.lay.order[0];
         a.view_key(KeyCode::Down, KeyModifiers::CONTROL | KeyModifiers::SHIFT);
         assert_eq!(a.lay.order[1], first);
+    }
+
+    #[test]
+    fn popups_and_prompts_show_their_keys_as_colored_badges() {
+        use panels::Prompt;
+        // The badges ("key label", color) on screen, with the terminal at `w` columns.
+        let badges = |a: &mut App, w: u16, want: &[(&str, Color)]| {
+            let mut t = Terminal::new(TestBackend::new(w, 60)).unwrap();
+            t.draw(|f| draw(f, a)).unwrap();
+            let buf = t.backend().buffer();
+            for (text, color) in want {
+                let n = text.chars().count() as u16;
+                let found = (0..60).any(|y| {
+                    (0..w.saturating_sub(n)).any(|x| {
+                        (x..x + n).map(|x| buf[(x, y)].symbol()).collect::<String>() == *text && buf[(x, y)].bg == *color
+                    })
+                });
+                assert!(found, "{text:?} at {w} columns");
+            }
+        };
+        let mut a = app();
+        a.show = [true; NP];
+        let th = a.th();
+        let (go, no, leave, mv) = (th.ok, th.crit, themes::close_color(&th), themes::move_color(&th));
+        for w in [80, 160] {
+            a.picker = Some((0, ListState::default()));
+            badges(&mut a, w, &[("↑↓ preview", mv), ("Enter keep", go), ("Esc cancel", leave)]);
+            a.picker = None;
+            a.log_ui = Some(LogUi::Menu);
+            badges(&mut a, w, &[("s snapshot", go), ("r record", go), ("Esc cancel", leave)]);
+            a.log_key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE));
+            badges(&mut a, w, &[("Tab box", mv), ("←→ digit", mv), ("↑↓ change", mv), ("Enter start", go), ("Esc cancel", leave)]);
+            a.log_ui = None;
+        }
+        a.view = Some(ListState::default());
+        for w in [80, 160] {
+            let keys = [("Space show/hide", go), ("Ctrl+Shift+↑/↓ move", mv), ("←/→ column", mv), ("d default", no), ("Esc close", leave)];
+            badges(&mut a, w, &keys);
+        }
+        a.view = None;
+        // Only the process list, so it's on screen.
+        a.show = [false; NP];
+        a.show[P_PROC] = true;
+        let name = || "a-long-process-name-here".to_string();
+        for w in [80, 160] {
+            a.pv.prompt = Some(Prompt::Filter);
+            badges(&mut a, w, &[("↵ keep", go), ("esc clear", leave)]);
+            a.pv.prompt = Some(Prompt::Exec("top".into()));
+            badges(&mut a, w, &[("↵ start", go), ("esc cancel", leave)]);
+            a.pv.prompt = Some(Prompt::Nice { pid: 99999, name: name(), start: 1, buf: "-20".into() });
+            badges(&mut a, w, &[("↵ set", go), ("esc cancel", leave)]);
+            for sig in [procctl::Sig::Term, procctl::Sig::Kill] {
+                a.pv.prompt = Some(Prompt::Confirm { sig, pid: 99999, name: name(), start: 1 });
+                badges(&mut a, w, &[("y yes", no), ("n no", leave)]);
+            }
+        }
     }
 
     #[test]

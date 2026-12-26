@@ -1,6 +1,7 @@
 //! Color schemes. `THEMES[0]` uses the terminal's own palette; the other 99
 //! are popular editor/terminal schemes in 24-bit color, sorted by name.
-use ratatui::style::Color;
+use ratatui::style::{Color, Style};
+use ratatui::text::Span;
 
 #[derive(Clone, Copy)]
 pub struct Theme {
@@ -59,6 +60,40 @@ const fn t(
         hot: rgb(hot),
         on_badge: rgb(bg),
     }
+}
+
+/// A key in a popup or prompt, as a badge with its label in the same color.
+/// Everywhere: `ok` does it, `crit` resets, stops or kills, `close_color`
+/// leaves, `move_color` moves or changes a value.
+pub fn key_badge(key: &str, what: &str, color: Color, th: &Theme) -> [Span<'static>; 2] {
+    [
+        Span::styled(key.to_string(), Style::new().fg(th.on_badge).bg(color).bold()),
+        Span::styled(format!(" {what}  "), Style::new().fg(color).bold()),
+    ]
+}
+
+/// Easy to tell apart? (Named terminal colors: when they differ.)
+pub fn distinct(a: Color, b: Color) -> bool {
+    match (a, b) {
+        (Color::Rgb(r, g, b), Color::Rgb(x, y, z)) => {
+            let d = |p: u8, q: u8| (p as i32 - q as i32).pow(2);
+            d(r, x) + d(g, y) + d(b, z) >= 55 * 55
+        }
+        _ => a != b,
+    }
+}
+
+/// The color of "Esc close": the accent, or in themes where that is (nearly)
+/// `ok` or `crit`, the next one that isn't.
+pub fn close_color(th: &Theme) -> Color {
+    [th.accent, th.cool, th.warn].into_iter().find(|&c| distinct(c, th.ok) && distinct(c, th.crit)).unwrap_or(th.accent)
+}
+
+/// The color of the keys that move or change a value: `warn`, or the first
+/// one that differs from the other three.
+pub fn move_color(th: &Theme) -> Color {
+    let used = [th.ok, th.crit, close_color(th)];
+    [th.warn, th.hot, th.cool, th.accent, th.fg].into_iter().find(|&c| used.iter().all(|&u| distinct(c, u))).unwrap_or(th.fg)
 }
 
 pub const THEMES: [Theme; 100] = [

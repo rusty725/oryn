@@ -103,17 +103,17 @@ you can show, hide and rearrange.
 
 The [releases](https://github.com/rusty725/oryn/releases) have
 ready-made packages for x86_64 (64-bit Intel/AMD): the Linux and FreeBSD
-ones below are from [v0.1.18](https://github.com/rusty725/oryn/releases/tag/v0.1.18).
+ones below are from [v0.1.19](https://github.com/rusty725/oryn/releases/tag/v0.1.19).
 On other machines (aarch64…), [build from source](#any-linux-distribution-from-source).
 
 | Package | For |
 |---------|-----|
-| `oryn-0.1.18-1-x86_64.pkg.tar.zst` | Arch Linux, CachyOS, EndeavourOS, Manjaro |
-| `oryn_0.1.18-1_amd64.deb` | Debian 12+, Ubuntu 22.04+, Linux Mint, Pop!_OS |
-| `oryn-0.1.18-1.x86_64.rpm` | Fedora, RHEL / Rocky / Alma 9+, openSUSE |
-| `oryn-0.1.18-x86_64-linux.tar.gz` | any other x86_64 Linux with glibc 2.34+ |
-| `oryn-0.1.18-freebsd-amd64.pkg` | FreeBSD 15 (amd64), installed with `pkg` |
-| `oryn-0.1.18-amd64-freebsd.tar.gz` | FreeBSD 15 (amd64): binary, man page and instructions |
+| `oryn-0.1.19-1-x86_64.pkg.tar.zst` | Arch Linux, CachyOS, EndeavourOS, Manjaro |
+| `oryn_0.1.19-1_amd64.deb` | Debian 12+, Ubuntu 22.04+, Linux Mint, Pop!_OS |
+| `oryn-0.1.19-1.x86_64.rpm` | Fedora, RHEL / Rocky / Alma 9+, openSUSE |
+| `oryn-0.1.19-x86_64-linux.tar.gz` | any other x86_64 Linux with glibc 2.34+ |
+| `oryn-0.1.19-freebsd-amd64.pkg` | FreeBSD 15 (amd64), installed with `pkg` |
+| `oryn-0.1.19-amd64-freebsd.tar.gz` | FreeBSD 15 (amd64): binary, man page and instructions |
 
 Each package installs the `oryn` command and its man page (`man oryn`).
 The commands below download the file into the current folder and install
@@ -123,8 +123,8 @@ run `sha256sum -c --ignore-missing SHA256SUMS`.
 ### Arch Linux, CachyOS, Manjaro
 
 ```sh
-curl -LO https://github.com/rusty725/oryn/releases/download/v0.1.18/oryn-0.1.18-1-x86_64.pkg.tar.zst
-sudo pacman -U oryn-0.1.18-1-x86_64.pkg.tar.zst
+curl -LO https://github.com/rusty725/oryn/releases/download/v0.1.19/oryn-0.1.19-1-x86_64.pkg.tar.zst
+sudo pacman -U oryn-0.1.19-1-x86_64.pkg.tar.zst
 sudo pacman -S --needed --asdeps smartmontools hwdata   # optional extras
 ```
 
@@ -140,8 +140,8 @@ makepkg -si
 ### Debian, Ubuntu, Linux Mint, Pop!_OS
 
 ```sh
-curl -LO https://github.com/rusty725/oryn/releases/download/v0.1.18/oryn_0.1.18-1_amd64.deb
-sudo apt install ./oryn_0.1.18-1_amd64.deb
+curl -LO https://github.com/rusty725/oryn/releases/download/v0.1.19/oryn_0.1.19-1_amd64.deb
+sudo apt install ./oryn_0.1.19-1_amd64.deb
 sudo apt install smartmontools          # optional extra
 ```
 
@@ -151,8 +151,8 @@ in its repositories instead of the file.
 ### Fedora, RHEL, Rocky, AlmaLinux
 
 ```sh
-curl -LO https://github.com/rusty725/oryn/releases/download/v0.1.18/oryn-0.1.18-1.x86_64.rpm
-sudo dnf install ./oryn-0.1.18-1.x86_64.rpm
+curl -LO https://github.com/rusty725/oryn/releases/download/v0.1.19/oryn-0.1.19-1.x86_64.rpm
+sudo dnf install ./oryn-0.1.19-1.x86_64.rpm
 ```
 
 `dnf` also installs the recommended `smartmontools` and `hwdata`.
@@ -160,8 +160,8 @@ sudo dnf install ./oryn-0.1.18-1.x86_64.rpm
 ### openSUSE
 
 ```sh
-curl -LO https://github.com/rusty725/oryn/releases/download/v0.1.18/oryn-0.1.18-1.x86_64.rpm
-sudo zypper install --allow-unsigned-rpm ./oryn-0.1.18-1.x86_64.rpm
+curl -LO https://github.com/rusty725/oryn/releases/download/v0.1.19/oryn-0.1.19-1.x86_64.rpm
+sudo zypper install --allow-unsigned-rpm ./oryn-0.1.19-1.x86_64.rpm
 ```
 
 ### Any other Linux: the .tar.gz
@@ -170,9 +170,9 @@ A plain binary plus the man page, for distributions without a package
 above. Needs glibc 2.34 or newer (`ldd --version` shows yours).
 
 ```sh
-curl -LO https://github.com/rusty725/oryn/releases/download/v0.1.18/oryn-0.1.18-x86_64-linux.tar.gz
-tar xzf oryn-0.1.18-x86_64-linux.tar.gz
-cd oryn-0.1.18-x86_64-linux
+curl -LO https://github.com/rusty725/oryn/releases/download/v0.1.19/oryn-0.1.19-x86_64-linux.tar.gz
+tar xzf oryn-0.1.19-x86_64-linux.tar.gz
+cd oryn-0.1.19-x86_64-linux
 sudo install -Dm755 oryn /usr/local/bin/oryn
 sudo install -Dm644 oryn.1 /usr/local/share/man/man1/oryn.1
 # optional, for GPU settings at boot and fan curves (see GPU tuning):
@@ -199,16 +199,16 @@ cargo install --locked --git https://github.com/rusty725/oryn
 Built on FreeBSD 15.1-RELEASE (amd64). With the package:
 
 ```sh
-fetch https://github.com/rusty725/oryn/releases/download/v0.1.18/oryn-0.1.18-freebsd-amd64.pkg
-sudo pkg add ./oryn-0.1.18-freebsd-amd64.pkg
+fetch https://github.com/rusty725/oryn/releases/download/v0.1.19/oryn-0.1.19-freebsd-amd64.pkg
+sudo pkg add ./oryn-0.1.19-freebsd-amd64.pkg
 ```
 
 Or with the .tar.gz:
 
 ```sh
-fetch https://github.com/rusty725/oryn/releases/download/v0.1.18/oryn-0.1.18-amd64-freebsd.tar.gz
-tar xzf oryn-0.1.18-amd64-freebsd.tar.gz
-cd oryn-0.1.18-amd64-freebsd
+fetch https://github.com/rusty725/oryn/releases/download/v0.1.19/oryn-0.1.19-amd64-freebsd.tar.gz
+tar xzf oryn-0.1.19-amd64-freebsd.tar.gz
+cd oryn-0.1.19-amd64-freebsd
 sudo install -m 755 oryn /usr/local/bin/oryn
 sudo install -m 644 oryn.1 /usr/local/share/man/man1/oryn.1
 sudo install -m 755 oryn_gpu /usr/local/etc/rc.d/oryn_gpu   # optional, see GPU tuning
@@ -559,22 +559,32 @@ user, host and home directory names are replaced. Nothing is sent anywhere.
 
 ↑/↓ pick a row, ←/→ change it (Shift: ten steps), **-**/**+** move a fan
 curve point's temperature, **d** puts a row back to the driver's default,
-**Enter** applies, **s** applies and keeps it for boot, **R** resets
-everything, **n** switches GPU, Esc closes. Every value is checked against
-the range the driver reports before it is sent. Changing anything needs root
-(`sudo oryn`); without it the window shows the values read-only.
+**Enter** applies until the next reboot, **s** applies and keeps it for boot
+(see "At boot" below), **R** resets everything, **n** switches GPU, Esc
+closes. Every value is checked against the range the driver reports before it
+is sent. Changing anything needs root (`sudo oryn`); without it the window
+shows the values read-only.
 
-| | NVIDIA (Linux, FreeBSD) | AMD (Linux) | Intel (Linux) |
-|---|---|---|---|
-| Power limit | yes (NVML) | yes (`power1_cap`) | yes (`power1_max`) |
-| GPU clock | offset, and a clock cap | top clock (RDNA1–3) or offset (RDNA4) | – |
-| Memory clock | offset | top clock | – |
-| Fans | fixed speed or curve | the GPU's own 5-point curve (RDNA3+), else fixed speed or curve | – |
+| | NVIDIA (Linux, FreeBSD) | AMD (Linux) | AMD (FreeBSD) | Intel (Linux) |
+|---|---|---|---|---|
+| Power limit | yes (NVML) | yes (`power1_cap`) | – | yes (`power1_max`) |
+| GPU clock | offset, and a clock cap | top clock (RDNA1–3) or offset (RDNA4) | lower top clock (RDNA1–3 cards) | – |
+| Memory clock | offset | top clock | – | – |
+| Fans | fixed speed or curve | the GPU's own 5-point curve (RDNA3+), else fixed speed or curve | – | – |
 
 NVIDIA goes through NVML (`libnvidia-ml.so.1`, part of the driver). AMD
 clocks need overdrive, which is off by default: boot with
 `amdgpu.ppfeaturemask=0xffffffff`. Raising clocks can make the GPU unstable;
 lowering the power limit or the clock cap is the safe direction.
+
+**AMD on FreeBSD.** The driver has no power limit there, but a lower top GPU
+clock saves power too: an RX 6800 XT under full load went from 272 W to 172 W
+at 2000 instead of 2344 MHz, for 17 % fewer frames in one benchmark. The
+window shows the power draw, so you can pick the clock that gives the watts
+you want. Oryn only lowers the clock, never raises it. Overdrive must be on;
+if it is off, the window and `oryn --gpu-status` show the line to add to
+`/boot/loader.conf`. This is new and has had little testing on real cards:
+**d**, then **Enter** goes back to the default clock, and so does a reboot.
 
 **Fans.** A fan curve or fixed speed set by software needs something that
 watches the temperature, so Oryn's window never runs one itself (if Oryn
@@ -768,6 +778,9 @@ and speed, and where it stops.
 
 - **AMD** (`amdgpu`: edge, junction/hotspot, memory), **Intel** (`xe`) and
   **NVIDIA with the open `nouveau` driver** are read from Linux sysfs.
+  Ryzen 2000/3000 APUs (Raven Ridge, Picasso, Dali) have one temperature
+  sensor for the whole chip, so their GPU row always follows the CPU's; it
+  is labelled `amdgpu (shared with CPU)`.
 - **NVIDIA with NVIDIA's own driver** doesn't publish temperatures there, so
   Oryn starts one `nvidia-smi` process (installed with the driver) that
   streams a reading per refresh interval. No root needed; works on Windows too.

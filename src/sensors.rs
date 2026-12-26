@@ -29,6 +29,19 @@ pub trait Source {
     fn settle(&self) {}
 }
 
+/// Raven Ridge, Picasso and Dali (Ryzen 2000-3000 APUs) have one temperature
+/// register for the whole chip: the CPU driver (`amdtemp`, `k10temp`) and
+/// `amdgpu` both read it, so the GPU's reading always follows the CPU's.
+/// Newer APUs report a temperature of their own for the GPU.
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+pub fn shares_cpu_sensor(pci_device: u32) -> bool {
+    matches!(pci_device, 0x15dd | 0x15d8)
+}
+
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+/// The label of such a GPU's temperature.
+pub const SHARED_LABEL: &str = "amdgpu (shared with CPU)";
+
 /// A main source plus extra ones (SMART disks, NVIDIA GPUs) read alongside it.
 pub struct Combined {
     pub base: Box<dyn Source>,
@@ -210,9 +223,14 @@ pub mod linux {
                 // NVMe publishes a crit for the Composite (temp1) only; the
                 // drive's other sensors are bound by the same threshold.
                 let drive_crit = if chip == "nvme" { clean_crit(read_milli(&dir.join("temp1_crit"))) } else { None };
+                let shared = chip == "amdgpu"
+                    && read_trim(&dir.join("device/device"))
+                        .and_then(|d| u32::from_str_radix(d.trim_start_matches("0x"), 16).ok())
+                        .is_some_and(shares_cpu_sensor);
                 for n in idx {
                     let chan_label = read_trim(&dir.join(format!("temp{n}_label")));
                     let label = match chan_label {
+                        _ if shared => SHARED_LABEL.into(),
                         // "vrammod0" labelled "vrammod0": say it once.
                         Some(l) if l == chip => chip_label.clone(),
                         Some(l) => format!("{chip_label} {l}"),
@@ -567,6 +585,22 @@ mod tests {
         hwmon(&tmp, 0, "nct6798", None, &[(1, -128000, None), (2, 255000, None), (3, 33000, None)]);
         let temps: Vec<_> = SysfsSource::new(&tmp).read().iter().map(|r| r.temp).collect();
         assert_eq!(temps, [None, None, Some(33.0)]);
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn apu_with_the_cpus_sensor_says_so() {
+        let tmp = std::env::temp_dir().join(format!("oryn-test4-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        // Picasso shares the CPU's sensor; Renoir and a graphics card don't.
+        for (n, id) in [(0, "0x15d8"), (1, "0x1636"), (2, "0x73bf")] {
+            let dev = format!("0000:0{n}:00.0");
+            hwmon(&tmp, n, "amdgpu", Some(&dev), &[(1, 50000, Some("edge"))]);
+            fs::write(tmp.join("devices").join(&dev).join("device"), format!("{id}\n")).unwrap();
+        }
+        let labels: Vec<_> = SysfsSource::new(&tmp).read().into_iter().map(|r| r.label).collect();
+        assert_eq!(labels[0], super::SHARED_LABEL);
+        assert!(labels[1..].iter().all(|l| l.starts_with("amdgpu edge")), "{labels:?}");
         let _ = fs::remove_dir_all(&tmp);
     }
 

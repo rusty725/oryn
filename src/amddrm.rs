@@ -7,15 +7,19 @@
 //! temperature, load, power, clocks and VRAM. Junction and memory temperature
 //! and the fan aren't part of that interface.
 //!
-//! Every query only reads.
+//! Those queries only read. The clock cap ([`AmdTune`]) goes through sysctls:
+//! FreeBSD's LinuxKPI offers the driver's sysfs device files as
+//! `sys.device.drmn<unit>.*` (but not hwmon, so no power limit and no fans).
 
 use std::fs::File;
 use std::io;
 use std::os::fd::AsRawFd;
 
 use crate::devnames::pci_gpu_name;
+use crate::freebsd::{sysctl_int, sysctl_str};
+use crate::gpuctl::{self, Backend, Caps, Tune};
 use crate::gpustats::GpuView;
-use crate::sensors::{Reading, Source};
+use crate::sensors::{Reading, SHARED_LABEL, Source, shares_cpu_sensor};
 
 /// struct drm_version from <drm.h>.
 #[repr(C)]
@@ -73,6 +77,8 @@ const PCI_IDS: [&str; 2] = ["/usr/local/share/hwdata/pci.ids", "/usr/share/misc/
 pub struct Card {
     node: String,
     name: String,
+    /// Its temperature is the CPU's ([`shares_cpu_sensor`]).
+    shared_temp: bool,
     dev: File,
 }
 
@@ -142,10 +148,11 @@ impl Card {
         if driver_name(&dev)? != "amdgpu" {
             return Ok(None);
         }
-        let mut card = Card { node: node.to_string(), name: "AMD GPU".into(), dev };
+        let mut card = Card { node: node.to_string(), name: "AMD GPU".into(), shared_temp: false, dev };
         // struct drm_amdgpu_info_device: device_id, chip_rev, external_rev, pci_rev.
         if let Ok([device, _, _, rev]) = card.info::<4>(INFO_DEV_INFO, 0) {
             card.name = name_of(device, rev);
+            card.shared_temp = shares_cpu_sensor(device);
         }
         Ok(Some(card))
     }
@@ -249,9 +256,9 @@ impl AmdSource {
 
 impl Source for AmdSource {
     fn read(&mut self) -> Vec<Reading> {
-        let row = |id: String, device: String, temp: Option<f32>, note: Option<String>| Reading {
+        let row = |id: String, label: &str, device: String, temp: Option<f32>, note: Option<String>| Reading {
             id,
-            label: "amdgpu edge".into(),
+            label: label.into(),
             device,
             temp,
             critical: None,
@@ -260,7 +267,7 @@ impl Source for AmdSource {
             note,
         };
         if let Some(n) = self.note {
-            return vec![row("amdgpu:none".into(), "AMD GPU".into(), None, Some(n.into()))];
+            return vec![row("amdgpu:none".into(), "amdgpu edge", "AMD GPU".into(), None, Some(n.into()))];
         }
         self.cards
             .iter()
@@ -269,7 +276,7 @@ impl Source for AmdSource {
                 // Two cards of the same model get their index appended.
                 let same = self.cards.iter().filter(|x| x.name == c.name).count() > 1;
                 let device = if same { format!("{} #{i}", c.name) } else { c.name.clone() };
-                row(c.key(), device, c.temp().ok().flatten(), None)
+                row(c.key(), if c.shared_temp { SHARED_LABEL } else { "amdgpu edge" }, device, c.temp().ok().flatten(), None)
             })
             .collect()
     }
@@ -316,9 +323,255 @@ pub fn report() -> String {
     out
 }
 
+// ------------------------------------------------------------- clock cap --
+
+/// Overdrive bit of the driver's `ppfeaturemask` (PP_OVERDRIVE_MASK).
+const OVERDRIVE: u32 = 0x4000;
+
+/// (lowest, top) GPU clock in MHz from `pp_od_clk_voltage`:
+/// "OD_SCLK:\n0: 500Mhz\n1: 2344Mhz\nOD_MCLK:\n0: 97Mhz\n1: 1000MHz".
+/// None without an OD_MCLK part: that is an APU, which only keeps a clock
+/// while its performance level stays manual.
+fn parse_sclk(text: &str) -> Option<(u32, u32)> {
+    let (mut sclk, mut mclk) = (false, false);
+    let (mut lo, mut hi) = (None, None);
+    for l in text.lines().map(str::trim) {
+        if l.starts_with("OD_") {
+            sclk = l == "OD_SCLK:";
+            mclk |= l == "OD_MCLK:";
+        } else if sclk && let Some((k, v)) = l.split_once(':') {
+            let v = gpuctl::mhz(v).and_then(|v| u32::try_from(v).ok());
+            match k {
+                "0" => lo = v,
+                "1" => hi = v,
+                _ => return None,
+            }
+        }
+    }
+    let (lo, hi) = (lo?, hi?);
+    (mclk && lo > 0 && hi > lo).then_some((lo, hi))
+}
+
+/// "pci:0000:04:00.0" (hw.dri.N.busid) as ("0000:04:00.0", "pci0:4:0:0"), the
+/// second as newbus writes it in %location's dbsf.
+fn parse_busid(s: &str) -> Option<(String, String)> {
+    let pci = s.trim().strip_prefix("pci:")?;
+    let (rest, func) = pci.rsplit_once('.')?;
+    let mut n = rest.split(':').map(|x| u32::from_str_radix(x, 16).ok());
+    let (dom, bus, slot) = (n.next()??, n.next()??, n.next()??);
+    let func: u32 = func.parse().ok()?;
+    n.next().is_none().then(|| (pci.to_string(), format!("pci{dom}:{bus}:{slot}:{func}")))
+}
+
+/// The driver's sysctl node ("sys.device.drmn1") for a newbus location.
+fn sysctl_node(dbsf: &str) -> Option<String> {
+    let want = format!("dbsf={dbsf}");
+    (0..16).find_map(|u| {
+        let parent = sysctl_str(&format!("dev.drmn.{u}.%parent"))?;
+        let unit = parent.trim().strip_prefix("vgapci")?.to_string();
+        let loc = sysctl_str(&format!("dev.vgapci.{unit}.%location"))?;
+        loc.split_whitespace().any(|w| w == want).then(|| format!("sys.device.drmn{u}"))
+    })
+}
+
+fn sysctl_write(name: &str, val: &str) -> Result<(), String> {
+    let c = std::ffi::CString::new(name).map_err(|e| e.to_string())?;
+    // SAFETY: a NUL-terminated name and a buffer of the length given; no old
+    // value is asked for.
+    if unsafe { libc::sysctlbyname(c.as_ptr(), std::ptr::null_mut(), std::ptr::null_mut(), val.as_ptr().cast(), val.len()) } == 0 {
+        return Ok(());
+    }
+    let e = io::Error::last_os_error();
+    let f = name.rsplit('.').next().unwrap_or(name);
+    Err(match e.kind() {
+        io::ErrorKind::PermissionDenied => format!("{f}: permission denied (run oryn with sudo)"),
+        _ => format!("{f} <- {val:?}: {e}"),
+    })
+}
+
+/// An AMD GPU whose top clock can be lowered. The driver can't be asked for
+/// its default once a cap is set, so the default is kept in /var/run, which
+/// is emptied at boot, when the driver forgets the cap as well.
+pub struct AmdTune {
+    card: Card,
+    pci: String,
+    node: String,
+    default_file: std::path::PathBuf,
+}
+
+impl AmdTune {
+    fn new(card: Card) -> Option<Self> {
+        let n: u32 = card.node.strip_prefix("/dev/dri/renderD")?.parse().ok()?;
+        let (pci, dbsf) = parse_busid(&sysctl_str(&format!("hw.dri.{}.busid", n.checked_sub(RENDER_NODES.start)?))?)?;
+        let node = sysctl_node(&dbsf)?;
+        let default_file = format!("/var/run/oryn-amdgpu-{pci}").into();
+        Some(AmdTune { card, pci, node, default_file })
+    }
+
+    /// The tunable AMD GPUs, and a note when one can't be opened.
+    pub fn all() -> (Vec<AmdTune>, Option<String>) {
+        let (cards, denied) = find();
+        let note = (cards.is_empty() && denied && crate::freebsd::display_vendors().contains(&0x1002))
+            .then(|| "AMD GPU: no access to /dev/dri (run oryn with sudo)".to_string());
+        (cards.into_iter().filter_map(AmdTune::new).collect(), note)
+    }
+
+    fn sclk(&self) -> Option<(u32, u32)> {
+        parse_sclk(&sysctl_str(&format!("{}.pp_od_clk_voltage", self.node))?)
+    }
+
+    fn saved_default(&self) -> Option<u32> {
+        std::fs::read_to_string(&self.default_file).ok()?.trim().parse().ok()
+    }
+
+    fn save_default(&self, mhz: u32) -> Result<(), String> {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let _ = std::fs::remove_file(&self.default_file);
+        File::options()
+            .write(true)
+            .create_new(true)
+            .mode(0o644)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(&self.default_file)
+            .and_then(|mut f| writeln!(f, "{mhz}"))
+            .map_err(|e| format!("{}: {e}", self.default_file.display()))
+    }
+
+    /// Why there is no clock to set.
+    fn note(&self) -> String {
+        match sysctl_int("hw.amdgpu.ppfeaturemask").map(|m| m as u32) {
+            Some(m) if m & OVERDRIVE == 0 => overdrive_note(m),
+            _ => "GPU clock: the driver offers no top clock for this GPU".into(),
+        }
+    }
+
+    /// Edit the clock table and send it. The driver wants the performance
+    /// level manual meanwhile; the old one is put back in any case.
+    fn od_write(&self, cmds: &[String]) -> Result<(), String> {
+        let lvl = format!("{}.power_dpm_force_performance_level", self.node);
+        let old = sysctl_str(&lvl).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).ok_or("can't read the performance level")?;
+        if old != "manual" {
+            sysctl_write(&lvl, "manual")?;
+        }
+        let od = format!("{}.pp_od_clk_voltage", self.node);
+        let res = cmds.iter().map(String::as_str).chain(["c"]).try_for_each(|c| sysctl_write(&od, c));
+        let back = if old == "manual" { Ok(()) } else { sysctl_write(&lvl, &old) };
+        res.and(back)
+    }
+
+    fn set_cap(&mut self, cap: Option<u32>) -> Result<String, String> {
+        // Without a known default, go back to it first and note it. (At the
+        // default already, the driver sends nothing to the GPU for this.)
+        let default = match (cap, self.saved_default()) {
+            (Some(_), Some(d)) => d,
+            _ => {
+                self.od_write(&["r".into()])?;
+                let d = self.sclk().ok_or("can't read the clocks back")?.1;
+                self.save_default(d)?;
+                d
+            }
+        };
+        let Some(v) = cap else { return Ok(format!("GPU clock top: default ({default} MHz)")) };
+        let lo = self.sclk().ok_or("can't read the clocks")?.0;
+        let v = gpuctl::within("GPU clock top", v, (lo, default), " MHz")?;
+        self.od_write(&[format!("s 1 {v}")])?;
+        match self.sclk() {
+            Some((_, now)) if now == v => Ok(format!("GPU clock top {v} MHz")),
+            now => Err(format!("GPU clock top: asked for {v} MHz, the driver has {}", now.map_or("none".into(), |n| format!("{} MHz", n.1)))),
+        }
+    }
+}
+
+/// How to turn on the driver's clock controls, keeping its other features.
+fn overdrive_note(mask: u32) -> String {
+    format!(
+        "GPU clock: off in the driver. To allow it, add this line to\n/boot/loader.conf and restart: hw.amdgpu.ppfeaturemask=\"{}\"",
+        mask | OVERDRIVE
+    )
+}
+
+impl Backend for AmdTune {
+    fn caps(&mut self) -> Caps {
+        let mut c = Caps {
+            key: self.card.key(),
+            pci: self.pci.clone(),
+            name: self.card.name.clone(),
+            temp: self.temp(),
+            watts: self.watts(),
+            ..Default::default()
+        };
+        match self.sclk() {
+            Some((lo, cur)) => {
+                let default = self.saved_default().map_or(cur, |d| d.max(cur));
+                c.clock = Some((lo, default));
+                c.clock_now = Some((cur < default).then_some(cur));
+            }
+            None => c.note = Some(self.note()),
+        }
+        c
+    }
+
+    fn temp(&mut self) -> Option<i32> {
+        self.card.temp().ok().flatten().map(|t| t.round() as i32)
+    }
+
+    fn watts(&mut self) -> Option<u32> {
+        self.card.power().ok()
+    }
+
+    fn set_power(&mut self, _w: u32) -> Result<(), String> {
+        Err("power limit: FreeBSD's amdgpu driver doesn't offer it".into())
+    }
+
+    fn set_clocks(&mut self, c: &Caps, t: &Tune) -> Vec<Result<String, String>> {
+        let mut out = Vec::new();
+        if t.gpc_offset.is_some() || t.mem_offset.is_some() || t.mem_max.is_some() {
+            out.push(Err("AMD on FreeBSD: only the GPU clock top can be set".into()));
+        }
+        if c.clock.is_some() {
+            out.push(self.set_cap(t.clock_cap));
+        } else if t.clock_cap.is_some() {
+            out.push(Err(self.note().replace('\n', " ")));
+        }
+        out
+    }
+
+    fn set_fan(&mut self, pct: Option<u32>) -> Result<(), String> {
+        match pct {
+            None => Ok(()),
+            Some(_) => Err("fan control: FreeBSD's amdgpu driver doesn't offer it".into()),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clock_table() {
+        // As read from an RX 6800 XT (drm-kmod 6.12).
+        assert_eq!(parse_sclk("OD_SCLK:\n0: 500Mhz\n1: 2344Mhz\nOD_MCLK:\n0: 97Mhz\n1: 1000MHz\n"), Some((500, 2344)));
+        // Overdrive off, an APU, RDNA4's offset, an old level/voltage table.
+        assert_eq!(parse_sclk("\n"), None);
+        assert_eq!(parse_sclk("OD_SCLK:\n0: 200Mhz\n1: 2000Mhz\nOD_RANGE:\nSCLK: 200Mhz 2000Mhz\n"), None);
+        assert_eq!(parse_sclk("OD_SCLK_OFFSET:\n0Mhz\nOD_MCLK:\n0: 97Mhz\n1: 1258MHz\n"), None);
+        assert_eq!(parse_sclk("OD_SCLK:\n0: 300MHz 750mV\n1: 600MHz 769mV\n2: 900MHz 850mV\nOD_MCLK:\n0: 300MHz 750mV\n"), None);
+    }
+
+    #[test]
+    fn bus_ids() {
+        assert_eq!(parse_busid("pci:0000:04:00.0"), Some(("0000:04:00.0".into(), "pci0:4:0:0".into())));
+        assert_eq!(parse_busid("pci:0001:2d:1f.1"), Some(("0001:2d:1f.1".into(), "pci1:45:31:1".into())));
+        assert_eq!(parse_busid("pci:04:00.0"), None);
+        assert_eq!(parse_busid(""), None);
+    }
+
+    #[test]
+    fn overdrive_keeps_the_other_features() {
+        assert!(overdrive_note(4294426623).ends_with("hw.amdgpu.ppfeaturemask=\"4294443007\""));
+    }
 
     #[test]
     fn abi() {
@@ -343,6 +596,13 @@ mod tests {
         (m[0], m[1]) = (0, 4); // 16 GiB in total
         (m[4], m[5]) = (0x8000_0000, 0); // 2 GiB used
         assert_eq!(vram_of(&m), (2147483648.0, 17179869184.0));
+    }
+
+    #[test]
+    fn only_the_first_ryzen_apus_share_the_cpus_sensor() {
+        assert!(shares_cpu_sensor(0x15dd) && shares_cpu_sensor(0x15d8));
+        // Renoir, Cezanne, RX 6800 XT.
+        assert!([0x1636, 0x1638, 0x73bf].iter().all(|d| !shares_cpu_sensor(*d)));
     }
 
     #[test]

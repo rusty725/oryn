@@ -1,4 +1,4 @@
-.TH ORYN 1 "December 2026" "oryn 0.1.18" "User Commands"
+.TH ORYN 1 "December 2026" "oryn 0.1.19" "User Commands"
 .SH NAME
 oryn \- terminal hardware monitor with every temperature sensor
 .SH SYNOPSIS
@@ -135,9 +135,10 @@ readable by you only.
 .B o
 GPU tuning: power limit, GPU and memory clocks, fan speed or curve
 (NVIDIA through NVML; AMD and Intel power limit, AMD clocks and fans,
-through sysfs). \(ua\(da row, \(<-\(-> change (Shift: ten steps),
+through sysfs; on FreeBSD a lower top clock for AMD, which needs overdrive
+on in \fI/boot/loader.conf\fR: the window shows the line). \(ua\(da row, \(<-\(-> change (Shift: ten steps),
 \fB\-\fR/\fB+\fR a curve point's temperature, \fBd\fR default,
-Enter apply, \fBs\fR apply and keep for boot, \fBR\fR reset all,
+Enter apply (until the next reboot), \fBs\fR apply and keep for boot, \fBR\fR reset all,
 \fBn\fR next GPU. Changing needs root. Software fan curves run only in
 \fBoryn \-\-gpu\-daemon\fR.
 .TP

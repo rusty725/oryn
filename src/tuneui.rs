@@ -11,7 +11,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 use crate::gpuctl::{self, Backend, Caps, Fan, Tune, DEFAULT_CURVE};
-use crate::themes::Theme;
+use crate::themes::{self, Theme};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Row {
@@ -250,6 +250,8 @@ impl TuneUi {
                     bad = true;
                 }
             }
+        } else if errs.is_empty() && unsaved(&t, &gpuctl::load_config().unwrap_or_default()) {
+            text.push_str(" until the next reboot; s keeps it at boot");
         }
         if software_fan && daemon.is_none() {
             text.push_str("; fans left automatic: a fan curve or fixed speed needs the oryn GPU service running (see man oryn)");
@@ -301,6 +303,7 @@ impl TuneUi {
     pub fn tick(&mut self) {
         let i = self.gpu;
         self.caps[i].temp = self.gpus[i].temp();
+        self.caps[i].watts = self.gpus[i].watts();
     }
 
     pub fn lines(&self, th: &Theme) -> (String, Vec<Line<'static>>) {
@@ -398,19 +401,36 @@ impl TuneUi {
             };
             lines.push(l);
         }
-        if let Some(temp) = c.temp {
-            lines.push(Line::styled(
-                format!(" temperature {temp} °C{}", c.slowdown.map(|s| format!(", slows down at {s} °C")).unwrap_or_default()),
-                dim,
-            ));
+        lines.extend(c.note.iter().flat_map(|n| n.lines()).map(|l| Line::styled(format!(" {l}"), Style::new().fg(th.warn))));
+        let watts = c.watts.map(|w| format!("power now {w} W"));
+        let temp = c.temp.map(|t| format!("temperature {t} °C{}", c.slowdown.map(|s| format!(", slows down at {s} °C")).unwrap_or_default()));
+        if temp.is_some() || watts.is_some() {
+            lines.push(Line::styled(format!(" {}", temp.into_iter().chain(watts).collect::<Vec<_>>().join(" · ")), dim));
         }
         if let Some((m, bad)) = &self.msg {
             lines.push(Line::styled(format!(" {m}"), Style::new().fg(if *bad { th.warn } else { th.ok })));
         }
-        lines.push(Line::styled(" ↑↓ row · ◀ ←→ ▶ set the value (Shift ×10) · d default · Enter apply", dim));
-        lines.push(Line::styled(" s apply + keep at boot · R reset all · Esc close", dim));
+        lines.push(Line::default());
+        let mut keys = vec![Span::raw(" ")];
+        keys.extend(themes::key_badge("↑↓", "row", themes::move_color(th), th));
+        keys.extend(themes::key_badge("←→", "set the value (Shift ×10)", themes::move_color(th), th));
+        keys.extend(themes::key_badge("d", "default", th.crit, th));
+        keys.extend(themes::key_badge("Enter", "apply", th.ok, th));
+        lines.push(Line::from(keys));
+        lines.push(Line::default());
+        let mut keys = vec![Span::raw(" ")];
+        keys.extend(themes::key_badge("s", "apply + keep at boot", th.ok, th));
+        keys.extend(themes::key_badge("R", "reset all", th.crit, th));
+        keys.extend(themes::key_badge("Esc", "close", themes::close_color(th), th));
+        lines.push(Line::from(keys));
         (title, lines)
     }
+}
+
+/// Does a reboot bring back other settings than `t`: what is saved for its GPU,
+/// or the driver's defaults?
+fn unsaved(t: &Tune, saved: &[Tune]) -> bool {
+    saved.iter().find(|s| s.pci == t.pci).map_or(!t.is_default(), |s| s != t)
 }
 
 #[cfg(test)]
@@ -486,6 +506,33 @@ mod tests {
         assert_eq!(pts[0], (54, 40));
         // Esc closes.
         assert!(!u.key(key(KeyCode::Esc)));
+    }
+
+    #[test]
+    fn save_reset_and_close_have_their_own_colors() {
+        let u = TuneUi::with(vec![Box::new(Card(vec![]))], true);
+        for th in crate::themes::THEMES.iter() {
+            let (_, lines) = u.lines(th);
+            let keys = lines.last().unwrap();
+            assert_eq!(keys.to_string().trim_end(), " s apply + keep at boot  R reset all  Esc close");
+            let c: Vec<_> = keys.spans.iter().filter_map(|s| s.style.bg).collect();
+            assert_eq!(c.len(), 3);
+            let mv = themes::move_color(th);
+            assert!(c.iter().all(|&c| themes::distinct(c, mv)), "{}: {mv:?} {c:?}", th.name);
+            assert!(themes::distinct(c[0], c[1]) && themes::distinct(c[1], c[2]) && themes::distinct(c[0], c[2]), "{}: {c:?}", th.name);
+        }
+    }
+
+    #[test]
+    fn says_when_a_reboot_undoes_it() {
+        let default = Tune::new("00000000:01:00.0", "card");
+        let limit = Tune { power_w: Some(250), ..default.clone() };
+        let other = Tune { pci: "00000000:02:00.0".into(), ..limit.clone() };
+        assert!(unsaved(&limit, &[]));
+        assert!(unsaved(&limit, &[other]));
+        assert!(!unsaved(&limit, std::slice::from_ref(&limit)));
+        assert!(!unsaved(&default, &[]));
+        assert!(unsaved(&default, &[limit]), "the saved limit comes back");
     }
 
     #[test]

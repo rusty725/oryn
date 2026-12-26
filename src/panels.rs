@@ -702,41 +702,47 @@ fn action_bar(pv: &ProcView, th: &Theme, width: usize) -> Line<'static> {
     let txt = Style::new().fg(th.fg);
     let dim = Style::new().fg(th.dim);
     let caret = Span::styled(CARET, Style::new().fg(th.fg));
+    // The prompts' answers: green does it, red kills, the third color leaves.
+    let ask = |mut v: Vec<Span<'static>>, yes: (&str, &str, Color), no: (&str, &str)| {
+        v.extend(crate::themes::key_badge(yes.0, yes.1, yes.2, th));
+        v.extend(crate::themes::key_badge(no.0, no.1, crate::themes::close_color(th), th));
+        v
+    };
     let spans: Vec<Span<'static>> = match &pv.prompt {
-        Some(Prompt::Filter) => vec![
-            Span::styled(
-                if width >= 62 { " type to search name, command, user or PID │ " } else { " search │ " },
-                dim,
-            ),
-            Span::styled("↵", key),
-            Span::styled(" keep │ ", txt),
-            Span::styled("esc", key),
-            Span::styled(" clear ", txt),
-        ],
-        Some(Prompt::Exec(buf)) => vec![
-            Span::styled(" run: ", key),
-            Span::styled(buf.clone(), txt),
-            caret,
-            Span::styled("  ↵ start │ esc cancel ", dim),
-        ],
-        Some(Prompt::Nice { pid, name, buf, .. }) => vec![
-            Span::styled(format!(" nice for {pid} {name} (-20…19): "), key),
-            Span::styled(buf.clone(), txt),
-            caret,
-            Span::styled("  ↵ set │ esc cancel ", dim),
-        ],
+        Some(Prompt::Filter) => {
+            let what = if width >= 64 { " type to search name, command, user or PID  " } else { " search  " };
+            ask(vec![Span::styled(what, dim)], ("↵", "keep", th.ok), ("esc", "clear"))
+        }
+        Some(Prompt::Exec(buf)) => ask(
+            vec![Span::styled(" run: ", key), Span::styled(buf.clone(), txt), caret, Span::raw("  ")],
+            ("↵", "start", th.ok),
+            ("esc", "cancel"),
+        ),
+        Some(Prompt::Nice { pid, name, buf, .. }) => ask(
+            vec![
+                Span::styled(
+                    format!(
+                        " nice for {pid} {} (-20…19): ",
+                        ellipsize(name, width.saturating_sub(pid.to_string().len() + buf.len() + 50).max(8))
+                    ),
+                    key,
+                ),
+                Span::styled(buf.clone(), txt),
+                caret,
+                Span::raw("  "),
+            ],
+            ("↵", "set", th.ok),
+            ("esc", "cancel"),
+        ),
         Some(Prompt::Confirm { sig, pid, name, .. }) => {
             let verb = match sig {
                 crate::procctl::Sig::Term => "terminate (SIGTERM)",
                 crate::procctl::Sig::Kill => "kill (SIGKILL)",
             };
-            vec![
-                Span::styled(format!(" {verb} {pid} {name}? "), Style::new().fg(th.crit).add_modifier(Modifier::BOLD)),
-                Span::styled("y", key),
-                Span::styled(" yes │ ", txt),
-                Span::styled("n", key),
-                Span::styled(" no ", txt),
-            ]
+            // A long name is shortened, not the answers.
+            let name = ellipsize(name, width.saturating_sub(verb.len() + pid.to_string().len() + 20).max(8));
+            let what = Span::styled(format!(" {verb} {pid} {name}? "), Style::new().fg(th.crit).add_modifier(Modifier::BOLD));
+            ask(vec![what], ("y", "yes", th.crit), ("n", "no"))
         }
         None => {
             // (key, label) items; the first is the focus hint when unfocused.
